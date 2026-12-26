@@ -1,4 +1,4 @@
-name = "gnuboard-music-portal"
+name = "music-portal-cf"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
 
@@ -11,4 +11,5 @@ run_worker_first = ["/api/*"]
 binding = "DB"
 database_name = "music-portal-db"
 database_id = "5aad9e79-2606-46ea-882d-0cbac1d43f3e"
+
 
