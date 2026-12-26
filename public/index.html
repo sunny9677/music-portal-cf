@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>뮤직포털! - 클래식 디렉토리 음악 커뮤니티</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="portal-header">
+    <div class="container header-inner">
+      <a href="#" id="logoBtn" class="logo">
+        <span class="logo-main">Music</span><span class="logo-bang">!</span>
+        <span class="logo-sub">뮤직포털</span>
+      </a>
+      <nav class="top-nav" id="topNav">
+        <button class="nav-btn" data-view="home">디렉토리</button>
+        <button class="nav-btn" data-view="write" id="navWriteBtn">곡 등록</button>
+        <button class="nav-btn" data-view="profile" id="navProfileBtn" hidden>내 정보</button>
+        <button class="nav-btn nav-admin" data-view="admin" id="navAdminBtn" hidden>관리자</button>
+        <button class="nav-btn nav-primary" data-view="login" id="navLoginBtn">로그인</button>
+        <button class="nav-btn" id="navLogoutBtn" hidden>로그아웃</button>
+      </nav>
+    </div>
+
+    <div class="search-band">
+      <div class="container">
+        <form id="searchForm" class="search-form">
+          <select id="searchCategory" aria-label="카테고리 선택">
+            <option value="전체">전체 분류</option>
+          </select>
+          <input
+            type="search"
+            id="searchInput"
+            placeholder="곡 제목, 아티스트, 설명으로 검색하세요..."
+            aria-label="검색어"
+          />
+          <button type="submit" class="search-btn">검색</button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-layout">
+    <div id="toast" class="toast" role="status" hidden></div>
+
+    <!-- 디렉토리 & 목록 뷰 -->
+    <section id="view-home" class="view active">
+      <div class="card directory-card">
+        <div class="card-head">
+          <h2>음악 디렉토리</h2>
+          <span class="badge-count" id="totalCountBadge">총 0곡</span>
+        </div>
+        <div id="categoryGrid" class="category-grid"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 id="listTitle">전체 최신 등록곡</h2>
+          <button class="btn-sm btn-accent" id="quickWriteBtn">+ 새 곡 등록</button>
+        </div>
+        <div class="table-wrap">
+          <table class="board-table">
+            <thead>
+              <tr>
+                <th class="col-no">번호</th>
+                <th class="col-ca">분류</th>
+                <th>곡 제목 / 아티스트</th>
+                <th class="col-nick">작성자</th>
+                <th class="col-hit">조회</th>
+                <th class="col-date">등록일</th>
+              </tr>
+            </thead>
+            <tbody id="postListBody">
+              <tr><td colspan="6" class="empty-row">목록을 불러오는 중...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="pagination" class="pagination"></div>
+      </div>
+    </section>
+
+    <!-- 곡 상세 보기 (16:9 YouTube 임베드 + 댓글) -->
+    <section id="view-detail" class="view">
+      <div class="card">
+        <div class="detail-top">
+          <button class="btn-sm" id="backToListBtn">← 목록으로</button>
+          <div class="detail-actions" id="detailOwnerActions" hidden>
+            <button class="btn-sm" id="editPostBtn">수정</button>
+            <button class="btn-sm btn-danger" id="deletePostBtn">삭제</button>
+          </div>
+        </div>
+
+        <div class="detail-header">
+          <span class="cat-pill" id="detailCategory"></span>
+          <h1 id="detailTitle"></h1>
+          <div class="detail-meta">
+            <span>아티스트: <strong id="detailArtist">-</strong></span>
+            <span>작성자: <strong id="detailNick">-</strong></span>
+            <span>조회수: <strong id="detailHit">0</strong></span>
+            <span id="detailDate"></span>
+          </div>
+        </div>
+
+        <div id="detailVideoWrap" class="video-wrap" hidden>
+          <iframe
+            id="detailYoutubeIframe"
+            title="YouTube video player"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowfullscreen
+            referrerpolicy="strict-origin-when-cross-origin"
+          ></iframe>
+        </div>
+
+        <div id="detailContent" class="detail-content"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>댓글 <span id="commentCount" class="badge-count">0</span></h2>
+        </div>
+        <div id="commentList" class="comment-list"></div>
+        <form id="commentForm" class="comment-form">
+          <textarea id="commentInput" rows="3" placeholder="로그인 후 댓글을 남길 수 있습니다. (+5 포인트)"></textarea>
+          <button type="submit" class="btn-primary">댓글 등록</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- 곡 작성 / 수정 폼 -->
+    <section id="view-write" class="view">
+      <div class="card form-card">
+        <div class="card-head">
+          <h2 id="writeHeading">새 곡 등록 (+20 포인트)</h2>
+          <button class="btn-sm" id="cancelWriteBtn">취소</button>
+        </div>
+        <form id="postForm" class="stack-form">
+          <input type="hidden" id="editPostId" />
+          <label>분류 *
+            <select id="postCategory" required></select>
+          </label>
+          <label>곡 제목 *
+            <input type="text" id="postTitle" maxlength="150" required placeholder="예: The Second Waltz" />
+          </label>
+          <label>아티스트
+            <input type="text" id="postArtist" maxlength="100" placeholder="예: Dmitri Shostakovich" />
+          </label>
+          <label>YouTube URL 또는 11자리 영상 ID
+            <input type="text" id="postYoutube" placeholder="YouTube watch URL 또는 11자리 영상 ID 입력" />
+          </label>
+          <label>설명 / 가사 / 연습 노트
+            <textarea id="postContent" rows="6" placeholder="곡 소개, 템포(BPM), 댄스 스텝 팁 등을 입력하세요."></textarea>
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn-primary" id="submitPostBtn">저장하기</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- 로그인 / 회원가입 -->
+    <section id="view-login" class="view">
+      <div class="auth-grid">
+        <div class="card">
+          <h2>회원 로그인</h2>
+          <form id="loginForm" class="stack-form">
+            <label>아이디 <input type="text" id="loginId" required autocomplete="username" /></label>
+            <label>비밀번호 <input type="password" id="loginPw" required autocomplete="current-password" /></label>
+            <button type="submit" class="btn-primary">로그인</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>신규 회원가입 (+100 포인트)</h2>
+          <form id="registerForm" class="stack-form">
+            <label>아이디 (영문·숫자 3~20자) <input type="text" id="regId" required /></label>
+            <label>비밀번호 (8자 이상) <input type="password" id="regPw" required minlength="8" /></label>
+            <label>이름 <input type="text" id="regName" required /></label>
+            <label>닉네임 <input type="text" id="regNick" required /></label>
+            <label>이메일 <input type="email" id="regEmail" required /></label>
+            <button type="submit" class="btn-accent">가입하기</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- 내 정보 & 포인트 내역 -->
+    <section id="view-profile" class="view">
+      <div class="card">
+        <div class="card-head">
+          <h2>내 정보</h2>
+          <span class="cat-pill" id="profileLevelBadge">레벨 1</span>
+        </div>
+        <div id="profileInfo" class="profile-grid"></div>
+      </div>
+      <div class="card">
+        <h2>포인트 내역</h2>
+        <div class="table-wrap">
+          <table class="board-table">
+            <thead>
+              <tr><th>내역</th><th class="col-hit">포인트</th><th class="col-date">일시</th></tr>
+            </thead>
+            <tbody id="pointLogBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 관리자 패널 (레벨 10) -->
+    <section id="view-admin" class="view">
+      <div class="card">
+        <div class="card-head">
+          <h2>관리자 패널 — 회원 관리 (레벨 10)</h2>
+          <button class="btn-sm" id="adminRefreshBtn">새로고침</button>
+        </div>
+        <div class="table-wrap">
+          <table class="board-table">
+            <thead>
+              <tr>
+                <th>아이디</th>
+                <th>닉네임</th>
+                <th>이메일</th>
+                <th>레벨</th>
+                <th>포인트</th>
+                <th>상태</th>
+                <th>저장</th>
+              </tr>
+            </thead>
+            <tbody id="adminMembersBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>향후 확장 안내 (YoungCart 5 스타일 쇼핑몰)</h2>
+        </div>
+        <p class="muted-note">
+          데이터베이스에 <code>shop_products</code>, <code>shop_cart</code>, <code>shop_orders</code> 테이블이 이미 생성되어 있습니다.
+          추후 <code>src/index.js</code>에 결제/장바구니 API를 추가하면 악보·굿즈 쇼핑몰을 바로 활성화할 수 있습니다.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="portal-footer">
+    <div class="container">
+      뮤직포털 · Cloudflare Workers + D1 (SQLite) · Gnuboard 5 스켈레톤 아키텍처
+    </div>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
