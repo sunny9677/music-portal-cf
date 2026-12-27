@@ -51,6 +51,12 @@ export default {
     const { pathname } = url;
     const method = request.method.toUpperCase();
 
+    // www.omp.kr → https://omp.kr (301, 캐노니컬 통일)
+    if (url.hostname === 'www.omp.kr') {
+      url.hostname = 'omp.kr';
+      return Response.redirect(url.toString(), 301);
+    }
+
     try {
       // SEO static/dynamic endpoints
       if (pathname === '/robots.txt' && method === 'GET') {
@@ -266,7 +272,7 @@ function handleRobotsTxt(url) {
 
 async function handleSitemapXml(url, env) {
   const origin = url.origin;
-  const staticPaths = ['/', '/charts', '/artists', '/genres', '/eras', '/collections', '/discover', '/search', '/board/news', '/board/new-releases', '/board/history', '/board/guide', '/board/community', '/about', '/privacy', '/terms', '/contact'];
+  const staticPaths = ['/', '/charts', '/artists', '/genres', '/eras', '/collections', '/discover', '/search', '/sitemap', '/board/news', '/board/new-releases', '/board/history', '/board/guide', '/board/community', '/about', '/privacy', '/terms', '/contact'];
 
   const [{ results: posts }, { results: artists }] = await Promise.all([
     env.DB.prepare("SELECT wr_id, bo_table, created_at FROM posts WHERE status = 'active' AND wr_status = 'published' ORDER BY wr_id DESC LIMIT 500").all(),
@@ -296,7 +302,7 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
 
   let html = await res.text();
   const origin = url.origin;
-  let title = '뮤직포털 — 글로벌 음악 디렉토리 · 차트 · 매거진';
+  let title = 'OMP - Open Music Platform — 글로벌 음악 디렉토리 · 차트 · 매거진';
   let desc = '전 세계 명곡과 아티스트를 장르·시대·국가·테마로 탐색하고 YouTube 임베드와 오리지널 곡 이야기로 즐기는 음악 포털입니다.';
   let ogType = 'website';
   let ogImage = 'https://i.ytimg.com/vi/xEeFrLSkMm8/hqdefault.jpg';
@@ -305,7 +311,7 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
   let jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'WebSite',
-    name: '뮤직포털',
+    name: 'OMP - Open Music Platform',
     url: origin,
     potentialAction: {
       '@type': 'SearchAction',
@@ -322,7 +328,7 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
       .bind(Number(songMatch[1]))
       .first();
     if (post) {
-      title = `${post.wr_subject} — ${post.wr_artist || '뮤직포털'} | 곡 이야기 · 감상 포인트`;
+      title = `${post.wr_subject} — ${post.wr_artist || 'OMP'} | 곡 이야기 · 감상 포인트`;
       desc = (post.story_text || post.wr_content || desc).slice(0, 155);
       ogType = post.bo_table === 'music' ? 'music.song' : 'article';
       if (post.wr_youtube_id) ogImage = `https://i.ytimg.com/vi/${post.wr_youtube_id}/hqdefault.jpg`;
@@ -358,7 +364,7 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
       .bind(slug)
       .first();
     if (artist) {
-      title = `${artist.name_ko} (${artist.name_en}) — 아티스트관 | 뮤직포털`;
+      title = `${artist.name_ko} (${artist.name_en}) — 아티스트관 | OMP`;
       desc = (artist.bio || desc).slice(0, 155);
       if (artist.image_url) ogImage = artist.image_url;
       jsonLd = {
@@ -372,36 +378,42 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
       };
     }
   } else if (pathname === '/charts') {
-    title = '차트관 (TOP 200 · 장르별 · 시대별 · 뮤직비디오) | 뮤직포털';
+    title = '차트관 (TOP 200 · 장르별 · 시대별 · 뮤직비디오) | OMP';
   } else if (pathname === '/genres') {
-    title = '장르관 — 장르별 음악 탐색 | 뮤직포털';
+    title = '장르관 — 장르별 음악 탐색 | OMP';
     desc = '가요·K-POP, 팝, 록, R&B·힙합, 일렉트로닉, 댄스스포츠, 트로트, 재즈·클래식 등 장르별 명곡을 한눈에 탐색합니다.';
   } else if (pathname === '/collections') {
-    title = '컬렉션 — 테마별 추천 선곡 | 뮤직포털';
+    title = '컬렉션 — 테마별 추천 선곡 | OMP';
     desc = '드라이브, 감성 발라드, 레트로, 댄스스포츠 연습곡 등 테마별로 큐레이션한 추천 플레이리스트를 만나보세요.';
   } else if (pathname === '/search') {
     const q = (url.searchParams.get('q') || '').trim();
-    title = q ? `"${q.slice(0, 40)}" 검색 결과 | 뮤직포털` : '통합 검색 | 뮤직포털';
+    title = q ? `"${q.slice(0, 40)}" 검색 결과 | OMP` : '통합 검색 | OMP';
   } else if (pathname === '/artists') {
-    title = '아티스트관 — 글로벌 아티스트 디렉토리 | 뮤직포털';
+    title = '아티스트관 — 글로벌 아티스트 디렉토리 | OMP';
     desc = 'ㄱ~ㅎ · A~Z 색인과 검색으로 전 세계 아티스트를 찾고 대표곡과 소개를 한눈에 봅니다.';
   } else if (pathname === '/discover') {
-    title = '발견 — 추천 · 인기 · 태그 · 논스톱 모음 | 뮤직포털';
+    title = '발견 — 추천 · 인기 · 태그 · 논스톱 모음 | OMP';
     desc = '에디터 추천, 인기 급상승, 태그, 1시간 논스톱 모음, 최근 들은 곡까지 새로운 음악을 만나는 곳입니다.';
   } else if (pathname === '/messages') {
-    title = '쪽지함 | 뮤직포털';
+    title = '쪽지함 | OMP';
   } else if (pathname === '/login') {
-    title = '로그인 · 회원가입 | 뮤직포털';
+    title = '로그인 · 회원가입 | OMP';
   } else if (pathname === '/write') {
-    title = '곡 · 글 등록 | 뮤직포털';
+    title = '곡 · 글 등록 | OMP';
   } else if (pathname === '/my-music') {
-    title = '내 음악 — 맞춤 추천 · 최근 들은 곡 · 좋아한 음악 | 뮤직포털';
+    title = '내 음악 — 맞춤 추천 · 최근 들은 곡 · 좋아한 음악 | OMP';
   } else if (pathname === '/admin') {
-    title = '관리자 센터 | 뮤직포털';
+    title = '관리자 센터 | OMP';
   } else if (pathname === '/account') {
-    title = '내 계정 | 뮤직포털';
+    title = '내 계정 | OMP';
   } else if (pathname === '/eras') {
-    title = '시대관 & 연도별 스토리 아카이브 | 뮤직포털';
+    title = '시대관 & 연도별 스토리 아카이브 | OMP';
+  } else if (pathname === '/sitemap') {
+    title = '사이트맵 | OMP';
+    desc = 'OMP(Open Music Platform)의 주요 메뉴와 게시판을 한눈에 정리한 사이트맵입니다.';
+  } else if (pathname === '/about' || pathname === '/privacy' || pathname === '/terms' || pathname === '/contact') {
+    const infoTitles = { '/about': '사이트 소개', '/privacy': '개인정보처리방침', '/terms': '이용약관', '/contact': '문의하기' };
+    title = `${infoTitles[pathname]} | OMP`;
   } else if (pathname.startsWith('/board/')) {
     const bo = pathname.replace('/board/', '').split('/')[0];
     const board = await env.DB.prepare('SELECT bo_subject, bo_desc FROM boards WHERE bo_table = ?').bind(bo).first();
@@ -424,6 +436,7 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
     `<link rel="canonical" href="${escapeHtml(canonical)}" />`,
     `<meta property="og:type" content="${escapeHtml(ogType)}" />`,
     `<meta property="og:title" content="${escapeHtml(title)}" />`,
+    `<meta property="og:site_name" content="OMP - Open Music Platform" />`,
     `<meta property="og:description" content="${escapeHtml(desc)}" />`,
     `<meta property="og:url" content="${escapeHtml(canonical)}" />`,
     `<meta property="og:image" content="${escapeHtml(ogImage)}" />`,
@@ -1327,9 +1340,9 @@ const VALID_SKINS = ['list', 'webzine', 'gallery', 'video', 'timeline'];
 async function loadSettingsMap(env) {
   const { results } = await env.DB.prepare('SELECT setting_key, setting_value FROM site_settings').all();
   const map = {
-    site_name: '뮤직포털',
-    site_operator: '뮤직포털 운영팀',
-    seo_title: '뮤직포털 — 글로벌 음악 디렉토리 · 차트 · 매거진',
+    site_name: 'OMP',
+    site_operator: 'OMP 운영팀',
+    seo_title: 'OMP - Open Music Platform — 글로벌 음악 디렉토리 · 차트 · 매거진',
     seo_description: '전 세계 명곡과 아티스트를 장르·시대·국가·테마로 탐색하고 YouTube 임베드와 오리지널 곡 이야기로 즐기는 음악 포털입니다.',
     adsense_enabled: '0',
     adsense_client: '',
