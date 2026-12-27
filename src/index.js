@@ -1,4 +1,7 @@
 /**
+ * 뮤직 포털 v4.0 (리자 최종 완성판) — Cloudflare Workers + D1 SQLite (Zero-dependency)
+ * - v4.0: 쪽지(내부 메시지) · 스크랩 · 신고 · 문의 · 검색 로그/인기 검색어 · 장르/컬렉션 허브
+ *   · 금칙어 · 감사 로그 · 관리자 8탭(신고·문의·보안) · 회원 관리자 메모
  * 뮤직 포털 v2 — Cloudflare Workers + D1 SQLite (Zero-dependency)
  * - 그누보드 5 호환 스켈레톤 + 글로벌 다중 교차 필터 + 아티스트관 + 매거진 + 연도별 스토리
  * - PBKDF2-SHA256 (random salt + timingSafeEqual) + HttpOnly; Secure; SameSite=Lax
@@ -99,6 +102,37 @@ async function handleApi(request, env, url, pathname, method) {
   if (pathname === '/api/discovery' && method === 'GET') return handleDiscovery(url, env);
   if (pathname === '/api/eras' && method === 'GET') return handleEras(env);
   if (pathname === '/api/search/suggest' && method === 'GET') return handleSearchSuggest(url, env);
+
+  // --- v4.0: 쪽지 · 스크랩 · 신고 · 문의 · 검색로그 · 장르/컬렉션 허브 ---
+  if (pathname === '/api/messages/unread' && method === 'GET') return handleMessagesUnread(request, env);
+  if (pathname === '/api/messages' && method === 'GET') return handleListMessages(request, env, url);
+  if (pathname === '/api/messages' && method === 'POST') return handleSendMessage(request, env);
+  const msgMatch = pathname.match(/^\/api\/messages\/(\d+)$/);
+  if (msgMatch) {
+    if (method === 'GET') return handleGetMessage(request, env, Number(msgMatch[1]));
+    if (method === 'DELETE') return handleDeleteMessage(request, env, Number(msgMatch[1]));
+  }
+  if (pathname === '/api/members/search' && method === 'GET') return handleSearchMembers(request, env, url);
+  if (pathname === '/api/my/points' && method === 'GET') return handleMyPoints(request, env);
+  const scrapMatch = pathname.match(/^\/api\/scraps\/(\d+)$/);
+  if (scrapMatch && method === 'POST') return handleToggleScrap(request, env, Number(scrapMatch[1]));
+  if (pathname === '/api/reports' && method === 'POST') return handleCreateReport(request, env);
+  if (pathname === '/api/contact' && method === 'POST') return handleCreateInquiry(request, env);
+  if (pathname === '/api/search/log' && method === 'POST') return handleSearchLog(request, env);
+  if (pathname === '/api/search/popular' && method === 'GET') return handlePopularKeywords(env);
+  if (pathname === '/api/genres' && method === 'GET') return handleGenres(env);
+  if (pathname === '/api/collections' && method === 'GET') return handleCollections(env);
+  if (pathname === '/api/admin/reports' && method === 'GET') return handleAdminListReports(request, env, url);
+  const adminReportMatch = pathname.match(/^\/api\/admin\/reports\/(\d+)$/);
+  if (adminReportMatch && method === 'PATCH') return handleAdminUpdateReport(request, env, Number(adminReportMatch[1]));
+  if (pathname === '/api/admin/inquiries' && method === 'GET') return handleAdminListInquiries(request, env);
+  const adminInqMatch = pathname.match(/^\/api\/admin\/inquiries\/(\d+)$/);
+  if (adminInqMatch && method === 'PATCH') return handleAdminAnswerInquiry(request, env, Number(adminInqMatch[1]));
+  if (pathname === '/api/admin/logs' && method === 'GET') return handleAdminLogs(request, env);
+  if (pathname === '/api/admin/banned-words' && method === 'GET') return handleAdminListBannedWords(request, env);
+  if (pathname === '/api/admin/banned-words' && method === 'POST') return handleAdminAddBannedWord(request, env);
+  const adminBwMatch = pathname.match(/^\/api\/admin\/banned-words\/(\d+)$/);
+  if (adminBwMatch && method === 'DELETE') return handleAdminDeleteBannedWord(request, env, Number(adminBwMatch[1]));
 
   // --- Artists ---
   if (pathname === '/api/artists' && method === 'GET') return handleListArtists(url, env);
@@ -220,6 +254,7 @@ function handleRobotsTxt(url) {
     'Disallow: /account',
     'Disallow: /admin',
     'Disallow: /write',
+    'Disallow: /messages',
     `Sitemap: ${origin}/sitemap.xml`,
     '',
   ].join('\n');
@@ -231,7 +266,7 @@ function handleRobotsTxt(url) {
 
 async function handleSitemapXml(url, env) {
   const origin = url.origin;
-  const staticPaths = ['/', '/charts', '/artists', '/eras', '/discover', '/board/news', '/board/new-releases', '/board/history', '/board/guide', '/board/community', '/about', '/privacy', '/terms', '/contact'];
+  const staticPaths = ['/', '/charts', '/artists', '/genres', '/eras', '/collections', '/discover', '/search', '/board/news', '/board/new-releases', '/board/history', '/board/guide', '/board/community', '/about', '/privacy', '/terms', '/contact'];
 
   const [{ results: posts }, { results: artists }] = await Promise.all([
     env.DB.prepare("SELECT wr_id, bo_table, created_at FROM posts WHERE status = 'active' AND wr_status = 'published' ORDER BY wr_id DESC LIMIT 500").all(),
@@ -338,6 +373,17 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
     }
   } else if (pathname === '/charts') {
     title = '차트관 (TOP 200 · 장르별 · 시대별 · 뮤직비디오) | 뮤직포털';
+  } else if (pathname === '/genres') {
+    title = '장르관 — 장르별 음악 탐색 | 뮤직포털';
+    desc = '가요·K-POP, 팝, 록, R&B·힙합, 일렉트로닉, 댄스스포츠, 트로트, 재즈·클래식 등 장르별 명곡을 한눈에 탐색합니다.';
+  } else if (pathname === '/collections') {
+    title = '컬렉션 — 테마별 추천 선곡 | 뮤직포털';
+    desc = '드라이브, 감성 발라드, 레트로, 댄스스포츠 연습곡 등 테마별로 큐레이션한 추천 플레이리스트를 만나보세요.';
+  } else if (pathname === '/search') {
+    const q = (url.searchParams.get('q') || '').trim();
+    title = q ? `"${q.slice(0, 40)}" 검색 결과 | 뮤직포털` : '통합 검색 | 뮤직포털';
+  } else if (pathname === '/messages' || pathname === '/account' || pathname === '/write' || pathname === '/admin' || pathname === '/login') {
+    title = '내 계정 | 뮤직포털';
   } else if (pathname === '/eras') {
     title = '시대관 & 연도별 스토리 아카이브 | 뮤직포털';
   } else if (pathname.startsWith('/board/')) {
@@ -715,6 +761,10 @@ async function handleHome(env) {
     env.DB.prepare(`SELECT c.co_id, c.wr_id, c.co_content, c.created_at, m.mb_nick, p.wr_subject FROM comments c LEFT JOIN members m ON c.mb_id=m.mb_id JOIN posts p ON c.wr_id=p.wr_id ORDER BY c.co_id DESC LIMIT 8`).all(),
   ]);
 
+  const [magRes, kwRes] = await Promise.all([
+    env.DB.prepare("SELECT wr_id, bo_table, wr_subject, wr_artist, ca_name, created_at FROM posts WHERE bo_table != 'music' AND status='active' AND wr_status='published' ORDER BY wr_id DESC LIMIT 5").all(),
+    env.DB.prepare("SELECT keyword, COUNT(*) AS cnt FROM search_logs WHERE created_at >= datetime('now','-7 days') GROUP BY keyword ORDER BY cnt DESC, MAX(sl_id) DESC LIMIT 8").all(),
+  ]);
   return json({
     hero: heroRes || null,
     artists: artistsRes.results || [],
@@ -730,6 +780,8 @@ async function handleHome(env) {
       latest: latestRes.results || [],
       comments: recentCommentsRes.results || [],
     },
+    magazine_latest: magRes.results || [],
+    popular_keywords: kwRes.results || [],
   });
 }
 
@@ -849,8 +901,9 @@ async function handleListPosts(url, env) {
   const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 20)));
   const offset = (page - 1) * limit;
 
-  const conds = ['p.bo_table = ?', "p.status != 'hidden'", "p.wr_status = 'published'"];
-  const params = [boTable];
+  const conds = ["p.status != 'hidden'", "p.wr_status = 'published'"];
+  const params = [];
+  if (boTable !== 'all') { conds.push('p.bo_table = ?'); params.push(boTable); }
   if (category && category !== '전체') { conds.push('p.ca_name = ?'); params.push(category); }
   if (country && country !== '전체') { conds.push('p.country = ?'); params.push(country); }
   if (era && era !== '전체') { conds.push('p.era_decade = ?'); params.push(era); }
@@ -880,11 +933,14 @@ async function handleGetPost(request, env, wrId) {
   ]);
 
   let isFavorited = false;
+  let isScrapped = false;
   if (auth) {
     const f = await env.DB.prepare('SELECT 1 FROM favorites WHERE mb_id = ? AND wr_id = ?').bind(auth.user.mb_id, wrId).first();
     isFavorited = Boolean(f);
+    const sc = await env.DB.prepare('SELECT 1 FROM scraps WHERE mb_id = ? AND wr_id = ?').bind(auth.user.mb_id, wrId).first();
+    isScrapped = Boolean(sc);
   }
-  return json({ post, comments: commentsRes.results || [], related: relatedRes.results || [], is_favorited: isFavorited });
+  return json({ post, comments: commentsRes.results || [], related: relatedRes.results || [], is_favorited: isFavorited, is_scrapped: isScrapped });
 }
 
 async function handleRecordPlay(request, env, wrId) {
@@ -931,6 +987,8 @@ async function handleCreatePost(request, env) {
   }
   if (!wr_subject || wr_subject.length > 150) return json({ error: '제목은 1~150자로 입력하세요.' }, 400);
   if (!yt.valid) return json({ error: '올바른 YouTube URL 또는 11자리 영상 ID를 입력하세요.' }, 400);
+  const bannedWord = await findBannedWord(env, `${wr_subject} ${wr_content} ${story_text} ${listening_points}`);
+  if (bannedWord) return json({ error: `금칙어가 포함되어 있습니다: ${bannedWord}` }, 400);
 
   const res = await env.DB
     .prepare(
@@ -957,6 +1015,8 @@ async function handleUpdatePost(request, env, wrId) {
   const yt = extractYouTubeId(body?.wr_youtube_url || body?.wr_youtube_id || '');
   if (!wr_subject) return json({ error: '제목을 입력하세요.' }, 400);
   if (!yt.valid) return json({ error: '올바른 YouTube URL 또는 11자리 영상 ID를 입력하세요.' }, 400);
+  const bannedWord = await findBannedWord(env, `${wr_subject} ${body?.wr_content || ''} ${body?.story_text || ''} ${body?.listening_points || ''}`);
+  if (bannedWord) return json({ error: `금칙어가 포함되어 있습니다: ${bannedWord}` }, 400);
 
   const release_year = body?.release_year ? Number(body.release_year) : null;
   const era_decade = String(body?.era_decade || decadeFromYear(release_year)).trim();
@@ -1001,6 +1061,8 @@ async function handleCreateComment(request, env, wrId) {
   const body = await readJsonBody(request);
   const co_content = String(body?.co_content || '').trim();
   if (!co_content || co_content.length > 1000) return json({ error: '댓글은 1~1000자로 입력하세요.' }, 400);
+  const bannedWord = await findBannedWord(env, co_content);
+  if (bannedWord) return json({ error: `금칙어가 포함되어 있습니다: ${bannedWord}` }, 400);
   const res = await env.DB.prepare('INSERT INTO comments (wr_id, mb_id, co_content) VALUES (?, ?, ?)').bind(wrId, auth.user.mb_id, co_content).run();
   await addPoints(env, auth.user.mb_id, POINT_COMMENT_WRITE, `댓글 작성 (#${wrId})`);
   return json({ co_id: res.meta.last_row_id, ok: true }, 201);
@@ -1025,11 +1087,12 @@ async function handleMyMusic(request, env) {
   if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
   const mbId = auth.user.mb_id;
 
-  const [favRes, recentRes, mostRes, playlistsRes] = await Promise.all([
+  const [favRes, recentRes, mostRes, playlistsRes, scrapRes] = await Promise.all([
     env.DB.prepare(`SELECT ${SONG_COLS} FROM favorites f JOIN posts p ON f.wr_id=p.wr_id WHERE f.mb_id=? ORDER BY f.created_at DESC LIMIT 50`).bind(mbId).all(),
     env.DB.prepare(`SELECT ${SONG_COLS}, MAX(h.played_at) AS last_played FROM play_history h JOIN posts p ON h.wr_id=p.wr_id WHERE h.mb_id=? GROUP BY p.wr_id ORDER BY last_played DESC LIMIT 30`).bind(mbId).all(),
     env.DB.prepare(`SELECT ${SONG_COLS}, COUNT(*) AS user_plays FROM play_history h JOIN posts p ON h.wr_id=p.wr_id WHERE h.mb_id=? GROUP BY p.wr_id ORDER BY user_plays DESC LIMIT 30`).bind(mbId).all(),
     env.DB.prepare('SELECT pl_id, pl_title, pl_desc, created_at, (SELECT COUNT(*) FROM playlist_items pi WHERE pi.pl_id=playlists.pl_id) AS item_count FROM playlists WHERE mb_id=? ORDER BY pl_id DESC').bind(mbId).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS} FROM scraps s JOIN posts p ON s.wr_id=p.wr_id WHERE s.mb_id=? ORDER BY s.created_at DESC LIMIT 50`).bind(mbId).all(),
   ]);
 
   // 맞춤 추천: 좋아한 곡의 장르 기반 추천
@@ -1050,6 +1113,7 @@ async function handleMyMusic(request, env) {
     most_played: mostRes.results || [],
     favorites: favRes.results || [],
     playlists: playlistsRes.results || [],
+    scraps: scrapRes.results || [],
   });
 }
 
@@ -1116,25 +1180,27 @@ async function handleRemovePlaylistItem(request, env, plId, wrId) {
 async function handleAdminListMembers(request, env) {
   const auth = await getCurrentUser(request, env);
   if (!auth || auth.user.mb_level < 10) return json({ error: '관리자 권한이 필요합니다.' }, 403);
-  const { results } = await env.DB.prepare('SELECT mb_id, mb_name, mb_nick, mb_email, mb_level, mb_point, mb_status, created_at FROM members ORDER BY created_at DESC LIMIT 100').all();
+  const { results } = await env.DB.prepare('SELECT mb_id, mb_name, mb_nick, mb_email, mb_level, mb_point, mb_status, admin_memo, created_at FROM members ORDER BY created_at DESC LIMIT 100').all();
   return json({ members: results || [] });
 }
 
 async function handleAdminUpdateMember(request, env, targetId) {
   const auth = await getCurrentUser(request, env);
   if (!auth || auth.user.mb_level < 10) return json({ error: '관리자 권한이 필요합니다.' }, 403);
-  const target = await env.DB.prepare('SELECT mb_point FROM members WHERE mb_id = ?').bind(targetId).first();
+  const target = await env.DB.prepare('SELECT mb_point, admin_memo FROM members WHERE mb_id = ?').bind(targetId).first();
   if (!target) return json({ error: '회원을 찾을 수 없습니다.' }, 404);
   const body = await readJsonBody(request);
   const nextLevel = Number(body?.mb_level);
   const nextPoint = Number(body?.mb_point);
   const nextStatus = String(body?.mb_status || 'active');
+  const nextMemo = body?.admin_memo !== undefined ? String(body.admin_memo).slice(0, 300) : (target.admin_memo || '');
   if (!Number.isInteger(nextLevel) || nextLevel < 1 || nextLevel > 10) return json({ error: '레벨은 1~10 정수입니다.' }, 400);
   if (!['active', 'suspended', 'withdrawn'].includes(nextStatus)) return json({ error: '잘못된 상태값입니다.' }, 400);
   const delta = nextPoint - target.mb_point;
-  const stmts = [env.DB.prepare('UPDATE members SET mb_level=?, mb_point=?, mb_status=? WHERE mb_id=?').bind(nextLevel, nextPoint, nextStatus, targetId)];
+  const stmts = [env.DB.prepare('UPDATE members SET mb_level=?, mb_point=?, mb_status=?, admin_memo=? WHERE mb_id=?').bind(nextLevel, nextPoint, nextStatus, nextMemo, targetId)];
   if (delta !== 0) stmts.push(env.DB.prepare('INSERT INTO point_logs (mb_id, po_point, po_content) VALUES (?, ?, ?)').bind(targetId, delta, `관리자 조정 (${auth.user.mb_id})`));
   await env.DB.batch(stmts);
+  await logAudit(env, auth.user.mb_id, 'member', `${targetId}: Lv.${nextLevel} / ${nextStatus} / ${nextPoint}P (${delta >= 0 ? '+' : ''}${delta})`);
   return json({ ok: true });
 }
 
@@ -1152,6 +1218,7 @@ async function handleAdminUpsertArtist(request, env) {
     )
     .bind(slug, String(b.name_ko || slug), String(b.name_en || slug), String(b.name_local || ''), String(b.country || 'KR'), String(b.continent || 'Asia'), String(b.artist_type || 'solo'), String(b.initial_ko || ''), String(b.initial_en || '').toUpperCase(), String(b.image_url || ''), String(b.bio || ''), Number(b.popularity || 50))
     .run();
+  await logAudit(env, adminAuth.user.mb_id, 'artist', `아티스트 저장: ${slug}`);
   return json({ ok: true, artist_slug: slug });
 }
 
@@ -1230,6 +1297,7 @@ async function handleAdminUpdatePostStatus(request, env, wrId) {
   if (!['active', 'broken', 'hidden'].includes(nextStatus)) return json({ error: '유효하지 않은 영상 상태입니다.' }, 400);
   if (!['published', 'pending', 'rejected', 'hidden'].includes(nextWrStatus)) return json({ error: '유효하지 않은 승인 상태입니다.' }, 400);
   await env.DB.prepare("UPDATE posts SET status=?, wr_status=?, last_checked_at=datetime('now') WHERE wr_id=?").bind(nextStatus, nextWrStatus, wrId).run();
+  await logAudit(env, adminAuth.user.mb_id, 'post_status', `#${wrId}: status=${nextStatus}, wr_status=${nextWrStatus}`);
   return json({ ok: true, wr_id: wrId, status: nextStatus, wr_status: nextWrStatus });
 }
 
@@ -1304,8 +1372,9 @@ async function requireAdmin(request, env) {
 }
 
 async function handleAdminDashboard(request, env) {
-  if (!(await requireAdmin(request, env))) return json({ error: '관리자 권한이 필요합니다.' }, 403);
-  const [songs, magPosts, artists, members, eras, views, broken] = await Promise.all([
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const [songs, magPosts, artists, members, eras, views, broken, comments, pendingPosts, pendingReports, pendingInquiries, newMembers7, messages] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS c FROM posts WHERE bo_table='music'").first(),
     env.DB.prepare("SELECT COUNT(*) AS c FROM posts WHERE bo_table!='music'").first(),
     env.DB.prepare('SELECT COUNT(*) AS c FROM artists').first(),
@@ -1313,6 +1382,12 @@ async function handleAdminDashboard(request, env) {
     env.DB.prepare('SELECT COUNT(*) AS c FROM era_stories').first(),
     env.DB.prepare('SELECT COALESCE(SUM(wr_hit), 0) AS s FROM posts').first(),
     env.DB.prepare("SELECT COUNT(*) AS c FROM posts WHERE status='broken'").first(),
+    env.DB.prepare('SELECT COUNT(*) AS c FROM comments').first(),
+    env.DB.prepare("SELECT COUNT(*) AS c FROM posts WHERE wr_status='pending'").first(),
+    env.DB.prepare("SELECT COUNT(*) AS c FROM reports WHERE status='pending'").first(),
+    env.DB.prepare("SELECT COUNT(*) AS c FROM inquiries WHERE status='pending'").first(),
+    env.DB.prepare("SELECT COUNT(*) AS c FROM members WHERE created_at >= datetime('now','-7 days')").first(),
+    env.DB.prepare('SELECT COUNT(*) AS c FROM messages').first(),
   ]);
   return json({
     counts: {
@@ -1323,17 +1398,25 @@ async function handleAdminDashboard(request, env) {
       eras: Number(eras?.c || 0),
       total_views: Number(views?.s || 0),
       broken_videos: Number(broken?.c || 0),
+      comments: Number(comments?.c || 0),
+      pending_posts: Number(pendingPosts?.c || 0),
+      pending_reports: Number(pendingReports?.c || 0),
+      pending_inquiries: Number(pendingInquiries?.c || 0),
+      new_members_7d: Number(newMembers7?.c || 0),
+      messages: Number(messages?.c || 0),
     },
   });
 }
 
 async function handleAdminGetSettings(request, env) {
-  if (!(await requireAdmin(request, env))) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   return json({ settings: await loadSettingsMap(env) });
 }
 
 async function handleAdminUpdateSettings(request, env) {
-  if (!(await requireAdmin(request, env))) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   const body = await readJsonBody(request);
   if (!body) return json({ error: '잘못된 요청입니다.' }, 400);
   const allowedKeys = ['site_name', 'site_operator', 'seo_title', 'seo_description', 'adsense_enabled', 'adsense_client', 'shop_enabled', 'radio_autoplay'];
@@ -1349,11 +1432,13 @@ async function handleAdminUpdateSettings(request, env) {
     );
   }
   if (stmts.length) await env.DB.batch(stmts);
+  await logAudit(env, adminAuth.user.mb_id, 'settings', `환경설정 수정: ${Object.keys(body).join(', ')}`);
   return json({ ok: true, settings: await loadSettingsMap(env) });
 }
 
 async function handleAdminCreateBoard(request, env) {
-  if (!(await requireAdmin(request, env))) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   const b = await readJsonBody(request);
   const bo_table = String(b?.bo_table || '').trim().toLowerCase();
   const bo_subject = String(b?.bo_subject || '').trim();
@@ -1365,11 +1450,13 @@ async function handleAdminCreateBoard(request, env) {
     .prepare('INSERT INTO boards (bo_table, bo_subject, bo_categories, bo_read_level, bo_write_level, bo_skin, bo_use_approval, bo_desc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(bo_table, bo_subject, String(b.bo_categories || '일반'), Number(b.bo_read_level || 1), Number(b.bo_write_level || 10), bo_skin, b.bo_use_approval ? 1 : 0, String(b.bo_desc || ''))
     .run();
+  await logAudit(env, adminAuth.user.mb_id, 'board', `게시판 생성: ${bo_table}`);
   return json({ ok: true, bo_table }, 201);
 }
 
 async function handleAdminUpdateBoard(request, env, boTable) {
-  if (!(await requireAdmin(request, env))) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   const existing = await env.DB.prepare('SELECT * FROM boards WHERE bo_table=?').bind(boTable).first();
   if (!existing) return json({ error: '게시판을 찾을 수 없습니다.' }, 404);
   const b = await readJsonBody(request);
@@ -1388,18 +1475,22 @@ async function handleAdminUpdateBoard(request, env, boTable) {
       boTable
     )
     .run();
+  await logAudit(env, adminAuth.user.mb_id, 'board', `게시판 수정: ${boTable} (skin=${nextSkin})`);
   return json({ ok: true, bo_table: boTable, bo_skin: nextSkin });
 }
 
 async function handleAdminDeleteBoard(request, env, boTable) {
-  if (!(await requireAdmin(request, env))) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   if (boTable === 'music') return json({ error: '기본 music 게시판은 삭제할 수 없습니다.' }, 400);
   await env.DB.prepare('DELETE FROM boards WHERE bo_table=?').bind(boTable).run();
+  await logAudit(env, adminAuth.user.mb_id, 'board', `게시판 삭제: ${boTable}`);
   return json({ ok: true });
 }
 
 async function handleAdminListPosts(request, env, url) {
-  if (!(await requireAdmin(request, env))) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   const boTable = (url.searchParams.get('bo_table') || '').trim();
   const wrStatus = (url.searchParams.get('wr_status') || '').trim();
   const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 60)));
@@ -1416,7 +1507,8 @@ async function handleAdminListPosts(request, env, url) {
 }
 
 async function handleAdminCreateEra(request, env) {
-  if (!(await requireAdmin(request, env))) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   const b = await readJsonBody(request);
   const year = Number(b?.year);
   if (!Number.isInteger(year) || year < 1900 || year > 2100) return json({ error: '올바른 연도(1900~2100)를 입력하세요.' }, 400);
@@ -1427,11 +1519,13 @@ async function handleAdminCreateEra(request, env) {
     .prepare('INSERT INTO era_stories (year, era_decade, keyword_title, category_label, story_text, featured_wr_id) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(year, decade, title, String(b.category_label || '베스트 명곡'), String(b.story_text || ''), b.featured_wr_id ? Number(b.featured_wr_id) : null)
     .run();
+  await logAudit(env, adminAuth.user.mb_id, 'era', `연도 스토리 추가: ${year}`);
   return json({ ok: true, era_id: res.meta.last_row_id }, 201);
 }
 
 async function handleAdminUpdateEra(request, env, eraId) {
-  if (!(await requireAdmin(request, env))) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   const b = await readJsonBody(request);
   const year = Number(b?.year);
   if (!Number.isInteger(year)) return json({ error: '연도를 입력하세요.' }, 400);
@@ -1439,18 +1533,23 @@ async function handleAdminUpdateEra(request, env, eraId) {
     .prepare('UPDATE era_stories SET year=?, era_decade=?, keyword_title=?, category_label=?, story_text=?, featured_wr_id=? WHERE era_id=?')
     .bind(year, String(b.era_decade || decadeFromYear(year)), String(b.keyword_title || '').trim(), String(b.category_label || '베스트 명곡'), String(b.story_text || ''), b.featured_wr_id ? Number(b.featured_wr_id) : null, eraId)
     .run();
+  await logAudit(env, adminAuth.user.mb_id, 'era', `연도 스토리 수정: #${eraId} (${year})`);
   return json({ ok: true, era_id: eraId });
 }
 
 async function handleAdminDeleteEra(request, env, eraId) {
-  if (!(await requireAdmin(request, env))) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   await env.DB.prepare('DELETE FROM era_stories WHERE era_id=?').bind(eraId).run();
+  await logAudit(env, adminAuth.user.mb_id, 'era', `연도 스토리 삭제: #${eraId}`);
   return json({ ok: true });
 }
 
 async function handleAdminDeleteArtist(request, env, slug) {
-  if (!(await requireAdmin(request, env))) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   await env.DB.prepare('DELETE FROM artists WHERE artist_slug=?').bind(slug).run();
+  await logAudit(env, adminAuth.user.mb_id, 'artist', `아티스트 삭제: ${slug}`);
   return json({ ok: true });
 }
 
@@ -1578,4 +1677,326 @@ async function handleAgentIngest(request, env) {
   }
 
   return json({ ok: true, ...report }, 201);
+}
+
+// =====================================================================
+// v4.0 리자 최종 완성판 — 쪽지(내부 메시지) · 스크랩 · 신고 · 문의 · 검색 로그
+//   · 장르/컬렉션 허브 · 금칙어 · 감사 로그 · 관리자 8탭(신고·문의·보안)
+// =====================================================================
+
+async function logAudit(env, mbId, action, detail) {
+  try {
+    await env.DB.prepare('INSERT INTO audit_logs (mb_id, action, detail) VALUES (?, ?, ?)')
+      .bind(String(mbId || ''), String(action || '').slice(0, 80), String(detail || '').slice(0, 500))
+      .run();
+  } catch (e) {}
+}
+
+async function findBannedWord(env, text) {
+  const t = String(text || '');
+  if (!t) return null;
+  try {
+    const { results } = await env.DB.prepare('SELECT word FROM banned_words').all();
+    const lower = t.toLowerCase();
+    for (const r of results || []) {
+      const w = String(r.word || '').trim();
+      if (w && lower.includes(w.toLowerCase())) return w;
+    }
+  } catch (e) {}
+  return null;
+}
+
+// --- 쪽지 (messages) ---------------------------------------------------
+
+async function handleMessagesUnread(request, env) {
+  const auth = await getCurrentUser(request, env);
+  if (!auth) return json({ count: 0 });
+  const row = await env.DB.prepare('SELECT COUNT(*) AS c FROM messages WHERE receiver_id = ? AND is_read = 0 AND receiver_deleted = 0').bind(auth.user.mb_id).first();
+  return json({ count: Number(row?.c || 0) });
+}
+
+async function handleListMessages(request, env, url) {
+  const auth = await getCurrentUser(request, env);
+  if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
+  const box = url.searchParams.get('box') === 'sent' ? 'sent' : 'inbox';
+  const page = Math.max(1, Number(url.searchParams.get('page') || 1));
+  const limit = 20;
+  const offset = (page - 1) * limit;
+  const where = box === 'sent' ? 'm.sender_id = ? AND m.sender_deleted = 0' : 'm.receiver_id = ? AND m.receiver_deleted = 0';
+  const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM messages m WHERE ${where}`).bind(auth.user.mb_id).first();
+  const unreadRow = await env.DB.prepare('SELECT COUNT(*) AS c FROM messages WHERE receiver_id = ? AND is_read = 0 AND receiver_deleted = 0').bind(auth.user.mb_id).first();
+  const { results } = await env.DB.prepare(
+    `SELECT m.msg_id, m.sender_id, m.receiver_id, m.msg_subject, substr(m.msg_content, 1, 70) AS preview, m.is_read, m.created_at,
+            s.mb_nick AS sender_nick, r.mb_nick AS receiver_nick
+     FROM messages m LEFT JOIN members s ON m.sender_id = s.mb_id LEFT JOIN members r ON m.receiver_id = r.mb_id
+     WHERE ${where} ORDER BY m.msg_id DESC LIMIT ? OFFSET ?`
+  ).bind(auth.user.mb_id, limit, offset).all();
+  return json({ box, items: results || [], total: Number(countRow?.total || 0), unread: Number(unreadRow?.c || 0), page, limit });
+}
+
+async function handleGetMessage(request, env, msgId) {
+  const auth = await getCurrentUser(request, env);
+  if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
+  const msg = await env.DB.prepare(
+    `SELECT m.*, s.mb_nick AS sender_nick, r.mb_nick AS receiver_nick
+     FROM messages m LEFT JOIN members s ON m.sender_id = s.mb_id LEFT JOIN members r ON m.receiver_id = r.mb_id WHERE m.msg_id = ?`
+  ).bind(msgId).first();
+  if (!msg) return json({ error: '쪽지를 찾을 수 없습니다.' }, 404);
+  const role = msg.receiver_id === auth.user.mb_id ? 'receiver' : (msg.sender_id === auth.user.mb_id ? 'sender' : null);
+  if (!role) return json({ error: '쪽지를 볼 권한이 없습니다.' }, 403);
+  if (role === 'receiver' && msg.receiver_deleted) return json({ error: '삭제된 쪽지입니다.' }, 404);
+  if (role === 'sender' && msg.sender_deleted) return json({ error: '삭제된 쪽지입니다.' }, 404);
+  if (role === 'receiver' && !msg.is_read) {
+    await env.DB.prepare("UPDATE messages SET is_read = 1, read_at = datetime('now') WHERE msg_id = ?").bind(msgId).run();
+    msg.is_read = 1;
+  }
+  return json({ message: msg, role });
+}
+
+async function handleSendMessage(request, env) {
+  const auth = await getCurrentUser(request, env);
+  if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
+  const b = await readJsonBody(request);
+  const to = String(b?.to || '').trim();
+  const subject = String(b?.msg_subject || '').trim().slice(0, 100) || '(제목 없음)';
+  const content = String(b?.msg_content || '').trim();
+  if (!to) return json({ error: '받는 회원의 아이디 또는 닉네임을 입력하세요.' }, 400);
+  if (!content || content.length > 2000) return json({ error: '쪽지 내용은 1~2000자로 입력하세요.' }, 400);
+  const rcpt = await env.DB.prepare("SELECT mb_id, mb_nick FROM members WHERE mb_status = 'active' AND (mb_id = ? OR mb_nick = ?) LIMIT 1").bind(to, to).first();
+  if (!rcpt) return json({ error: '받는 회원을 찾을 수 없습니다.' }, 404);
+  if (rcpt.mb_id === auth.user.mb_id) return json({ error: '자기 자신에게는 쪽지를 보낼 수 없습니다.' }, 400);
+  const banned = await findBannedWord(env, `${subject} ${content}`);
+  if (banned) return json({ error: `금칙어가 포함되어 있습니다: ${banned}` }, 400);
+  const res = await env.DB.prepare('INSERT INTO messages (sender_id, receiver_id, msg_subject, msg_content) VALUES (?, ?, ?, ?)')
+    .bind(auth.user.mb_id, rcpt.mb_id, subject, content)
+    .run();
+  return json({ ok: true, msg_id: res.meta.last_row_id, receiver: rcpt.mb_nick }, 201);
+}
+
+async function handleDeleteMessage(request, env, msgId) {
+  const auth = await getCurrentUser(request, env);
+  if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
+  const msg = await env.DB.prepare('SELECT msg_id, sender_id, receiver_id FROM messages WHERE msg_id = ?').bind(msgId).first();
+  if (!msg) return json({ error: '쪽지를 찾을 수 없습니다.' }, 404);
+  if (msg.receiver_id === auth.user.mb_id) await env.DB.prepare('UPDATE messages SET receiver_deleted = 1 WHERE msg_id = ?').bind(msgId).run();
+  else if (msg.sender_id === auth.user.mb_id) await env.DB.prepare('UPDATE messages SET sender_deleted = 1 WHERE msg_id = ?').bind(msgId).run();
+  else return json({ error: '권한이 없습니다.' }, 403);
+  return json({ ok: true });
+}
+
+async function handleSearchMembers(request, env, url) {
+  const auth = await getCurrentUser(request, env);
+  if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
+  const q = (url.searchParams.get('q') || '').trim();
+  if (!q) return json({ members: [] });
+  const like = `%${q}%`;
+  const { results } = await env.DB.prepare("SELECT mb_id, mb_nick FROM members WHERE mb_status = 'active' AND (mb_id LIKE ? OR mb_nick LIKE ?) ORDER BY mb_id ASC LIMIT 8").bind(like, like).all();
+  return json({ members: results || [] });
+}
+
+// --- 포인트 내역 · 스크랩 ------------------------------------------------
+
+async function handleMyPoints(request, env) {
+  const auth = await getCurrentUser(request, env);
+  if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
+  const { results } = await env.DB.prepare('SELECT po_id, po_point, po_content, created_at FROM point_logs WHERE mb_id = ? ORDER BY po_id DESC LIMIT 30').bind(auth.user.mb_id).all();
+  return json({ points: results || [], total: auth.user.mb_point });
+}
+
+async function handleToggleScrap(request, env, wrId) {
+  const auth = await getCurrentUser(request, env);
+  if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
+  const exists = await env.DB.prepare('SELECT 1 FROM scraps WHERE mb_id = ? AND wr_id = ?').bind(auth.user.mb_id, wrId).first();
+  if (exists) {
+    await env.DB.prepare('DELETE FROM scraps WHERE mb_id = ? AND wr_id = ?').bind(auth.user.mb_id, wrId).run();
+    return json({ scrapped: false });
+  }
+  await env.DB.prepare('INSERT OR IGNORE INTO scraps (mb_id, wr_id) VALUES (?, ?)').bind(auth.user.mb_id, wrId).run();
+  return json({ scrapped: true });
+}
+
+// --- 신고 · 문의 ---------------------------------------------------------
+
+async function handleCreateReport(request, env) {
+  const auth = await getCurrentUser(request, env);
+  if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
+  const b = await readJsonBody(request);
+  const target_type = b?.target_type === 'comment' ? 'comment' : 'post';
+  const target_id = Number(b?.target_id);
+  const reason = String(b?.reason || '기타').trim().slice(0, 60) || '기타';
+  const detail = String(b?.detail || '').trim().slice(0, 500);
+  if (!Number.isInteger(target_id) || target_id <= 0) return json({ error: '신고 대상을 찾을 수 없습니다.' }, 400);
+  if (target_type === 'post') {
+    const p = await env.DB.prepare('SELECT 1 FROM posts WHERE wr_id = ?').bind(target_id).first();
+    if (!p) return json({ error: '신고할 게시글을 찾을 수 없습니다.' }, 404);
+  } else {
+    const c = await env.DB.prepare('SELECT 1 FROM comments WHERE co_id = ?').bind(target_id).first();
+    if (!c) return json({ error: '신고할 댓글을 찾을 수 없습니다.' }, 404);
+  }
+  const dup = await env.DB.prepare("SELECT rp_id FROM reports WHERE reporter_id = ? AND target_type = ? AND target_id = ? AND status = 'pending'").bind(auth.user.mb_id, target_type, target_id).first();
+  if (dup) return json({ ok: true, duplicated: true, rp_id: dup.rp_id });
+  const res = await env.DB.prepare('INSERT INTO reports (target_type, target_id, reporter_id, reason, detail) VALUES (?, ?, ?, ?, ?)').bind(target_type, target_id, auth.user.mb_id, reason, detail).run();
+  return json({ ok: true, rp_id: res.meta.last_row_id }, 201);
+}
+
+async function handleCreateInquiry(request, env) {
+  const auth = await getCurrentUser(request, env);
+  const b = await readJsonBody(request);
+  if (!b) return json({ error: '잘못된 요청 형식입니다.' }, 400);
+  const subject = String(b.iq_subject || '').trim();
+  const content = String(b.iq_content || '').trim();
+  if (!subject || subject.length > 120) return json({ error: '문의 제목은 1~120자로 입력하세요.' }, 400);
+  if (!content || content.length > 3000) return json({ error: '문의 내용은 1~3000자로 입력하세요.' }, 400);
+  const name = String(b.iq_name || auth?.user.mb_nick || '').trim().slice(0, 40);
+  const email = String(b.iq_email || auth?.user.mb_email || '').trim().slice(0, 120);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: '이메일 형식을 확인하세요.' }, 400);
+  const res = await env.DB.prepare('INSERT INTO inquiries (mb_id, iq_name, iq_email, iq_subject, iq_content) VALUES (?, ?, ?, ?, ?)')
+    .bind(auth?.user.mb_id || null, name, email, subject, content)
+    .run();
+  return json({ ok: true, iq_id: res.meta.last_row_id }, 201);
+}
+
+// --- 인기 검색어 ---------------------------------------------------------
+
+async function handleSearchLog(request, env) {
+  const b = await readJsonBody(request);
+  const q = String(b?.q || '').trim().slice(0, 60);
+  if (q.length < 2) return json({ ok: true });
+  await env.DB.prepare('INSERT INTO search_logs (keyword) VALUES (?)').bind(q).run();
+  return json({ ok: true });
+}
+
+async function handlePopularKeywords(env) {
+  const { results } = await env.DB.prepare("SELECT keyword, COUNT(*) AS cnt FROM search_logs WHERE created_at >= datetime('now','-7 days') GROUP BY keyword ORDER BY cnt DESC, MAX(sl_id) DESC LIMIT 10").all();
+  return json({ keywords: results || [] });
+}
+
+// --- 장르관 · 컬렉션관 ---------------------------------------------------
+
+async function handleGenres(env) {
+  const { results: genres } = await env.DB.prepare("SELECT ca_name, COUNT(*) AS cnt FROM posts WHERE bo_table = 'music' AND status = 'active' AND wr_status = 'published' GROUP BY ca_name ORDER BY cnt DESC").all();
+  const out = [];
+  for (const g of genres || []) {
+    const top = await env.DB.prepare("SELECT wr_id, wr_subject, wr_artist, wr_youtube_id, wr_hit FROM posts WHERE bo_table = 'music' AND status = 'active' AND wr_status = 'published' AND ca_name = ? ORDER BY wr_hit DESC, wr_id DESC LIMIT 4").bind(g.ca_name).all();
+    out.push({ ca_name: g.ca_name, cnt: g.cnt, top: top.results || [] });
+  }
+  return json({ genres: out });
+}
+
+const COLLECTION_DEFS = [
+  { slug: 'drive', title: '드라이브', desc: '창을 열고 달리며 듣기 좋은 신나는 곡', tags: ['드라이브', '신나는곡', '디스코', '올드팝'] },
+  { slug: 'ballad', title: '감성 발라드', desc: '조용히 마음을 적시는 발라드', tags: ['발라드', '록발라드', 'R&B'] },
+  { slug: 'retro', title: '레트로', desc: '다시 들어도 반가운 옛 감성', tags: ['레트로', '7080', '추억', '올드팝', '1970년대', '1980년대'] },
+  { slug: 'dance-sport', title: '댄스스포츠 연습곡', desc: '왈츠 · 룸바 · 지터벅 등 연습용 리듬', tags: ['댄스스포츠', '왈츠', '룸바', '지터벅', '연습곡'] },
+  { slug: 'jpop', title: 'J-POP · 일본 명곡', desc: '1990년대 일본 명곡부터', tags: ['일본음악', 'J-pop', 'J-rock', '일본명곡'] },
+  { slug: 'rock', title: '록 명곡', desc: '기타가 울리는 록의 고전', tags: ['록', '록명곡', '그런지', 'J-rock', '헤비메탈'] },
+  { slug: 'idol', title: '1세대 아이돌', desc: '그 시절을 지배한 아이돌', tags: ['1세대 아이돌', '아이돌', 'K-pop'] },
+  { slug: 'focus', title: '집중 · 휴식', desc: '공부, 일, 휴식에 어울리는 1시간 모음', tags: ['집중', '휴식', '1시간', '피아노', '로파이', '카페'] },
+  { slug: '90s', title: '1990년대 명곡', desc: '90년대를 빛낸 글로벌 명곡', tags: ['1990년대'] },
+  { slug: 'korean', title: '한국가요 명곡', desc: '세대를 아우르는 한국가요', tags: ['한국가요', '가요', 'K-pop'] },
+  { slug: 'world', title: '월드 뮤직', desc: '영국·미국·스웨덴 등 해외 명곡', tags: ['영국음악', '미국팝', '영국팝', '스웨덴', '미국록'] },
+  { slug: 'dance', title: '신나는 댄스', desc: '리듬에 몸을 맡기는 댄스곡', tags: ['댄스', '디스코', '신나는곡', 'K-pop'] },
+];
+
+async function handleCollections(env) {
+  const collections = [];
+  for (const def of COLLECTION_DEFS) {
+    const likes = def.tags.map(() => 'p.tags LIKE ?').join(' OR ');
+    const params = def.tags.map((t) => `%${t}%`);
+    const cntRow = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM posts p WHERE p.bo_table = 'music' AND p.status = 'active' AND p.wr_status = 'published' AND (${likes})`).bind(...params).first();
+    const top = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table = 'music' AND p.status = 'active' AND p.wr_status = 'published' AND (${likes}) ORDER BY p.wr_hit DESC, p.wr_id DESC LIMIT 4`).bind(...params).all();
+    collections.push({ slug: def.slug, title: def.title, desc: def.desc, tags: def.tags, cnt: Number(cntRow?.cnt || 0), top: top.results || [] });
+  }
+  const { results: tagRows } = await env.DB.prepare("SELECT tags FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND tags != ''").all();
+  const tagMap = new Map();
+  for (const r of tagRows || []) {
+    for (const t of String(r.tags).split(',').map((x) => x.trim()).filter(Boolean)) tagMap.set(t, (tagMap.get(t) || 0) + 1);
+  }
+  const tags = Array.from(tagMap.entries()).map(([name, cnt]) => ({ name, cnt })).sort((a, b) => b.cnt - a.cnt).slice(0, 30);
+  return json({ collections: collections.filter((c) => c.cnt > 0), tags });
+}
+
+// --- 관리자 8번째 탭: 신고 · 문의 · 보안 ---------------------------------
+
+async function handleAdminListReports(request, env, url) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const status = (url.searchParams.get('status') || '').trim();
+  const conds = [];
+  const params = [];
+  if (status) { conds.push('r.status = ?'); params.push(status); }
+  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+  const { results } = await env.DB.prepare(
+    `SELECT r.rp_id, r.target_type, r.target_id, r.reporter_id, r.reason, r.detail, r.status, r.handler_id, r.handled_at, r.created_at,
+            m.mb_nick AS reporter_nick,
+            CASE WHEN r.target_type = 'post' THEN (SELECT wr_subject FROM posts p WHERE p.wr_id = r.target_id)
+                 ELSE (SELECT substr(co_content, 1, 60) FROM comments c WHERE c.co_id = r.target_id) END AS target_label
+     FROM reports r LEFT JOIN members m ON r.reporter_id = m.mb_id ${where} ORDER BY r.rp_id DESC LIMIT 100`
+  ).bind(...params).all();
+  return json({ reports: results || [] });
+}
+
+async function handleAdminUpdateReport(request, env, rpId) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const b = await readJsonBody(request);
+  const status = ['pending', 'resolved', 'dismissed'].includes(b?.status) ? b.status : null;
+  if (!status) return json({ error: '유효하지 않은 처리 상태입니다.' }, 400);
+  await env.DB.prepare("UPDATE reports SET status = ?, handler_id = ?, handled_at = datetime('now') WHERE rp_id = ?").bind(status, adminAuth.user.mb_id, rpId).run();
+  await logAudit(env, adminAuth.user.mb_id, 'report', `신고 #${rpId} → ${status}`);
+  return json({ ok: true });
+}
+
+async function handleAdminListInquiries(request, env) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const { results } = await env.DB.prepare('SELECT iq_id, mb_id, iq_name, iq_email, iq_subject, iq_content, status, answer, answered_at, created_at FROM inquiries ORDER BY iq_id DESC LIMIT 100').all();
+  return json({ inquiries: results || [] });
+}
+
+async function handleAdminAnswerInquiry(request, env, iqId) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const b = await readJsonBody(request);
+  const answer = String(b?.answer || '').trim().slice(0, 2000);
+  const status = answer ? 'answered' : 'pending';
+  await env.DB.prepare("UPDATE inquiries SET answer = ?, status = ?, answered_at = CASE WHEN ? = 'answered' THEN datetime('now') ELSE NULL END WHERE iq_id = ?").bind(answer, status, status, iqId).run();
+  await logAudit(env, adminAuth.user.mb_id, 'inquiry', `문의 #${iqId} 답변 ${status}`);
+  return json({ ok: true, status });
+}
+
+async function handleAdminLogs(request, env) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const [la, al] = await Promise.all([
+    env.DB.prepare('SELECT attempt_key, fail_count, locked_until, updated_at FROM login_attempts ORDER BY updated_at DESC LIMIT 20').all(),
+    env.DB.prepare('SELECT audit_id, mb_id, action, detail, created_at FROM audit_logs ORDER BY audit_id DESC LIMIT 50').all(),
+  ]);
+  return json({ login_attempts: la.results || [], audit_logs: al.results || [] });
+}
+
+async function handleAdminListBannedWords(request, env) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const { results } = await env.DB.prepare('SELECT bw_id, word, created_at FROM banned_words ORDER BY bw_id DESC LIMIT 200').all();
+  return json({ words: results || [] });
+}
+
+async function handleAdminAddBannedWord(request, env) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const b = await readJsonBody(request);
+  const word = String(b?.word || '').trim().slice(0, 40);
+  if (!word) return json({ error: '금칙어를 입력하세요.' }, 400);
+  await env.DB.prepare('INSERT OR IGNORE INTO banned_words (word) VALUES (?)').bind(word).run();
+  await logAudit(env, adminAuth.user.mb_id, 'banned_word', `추가: ${word}`);
+  return json({ ok: true }, 201);
+}
+
+async function handleAdminDeleteBannedWord(request, env, bwId) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  await env.DB.prepare('DELETE FROM banned_words WHERE bw_id = ?').bind(bwId).run();
+  await logAudit(env, adminAuth.user.mb_id, 'banned_word', `삭제: #${bwId}`);
+  return json({ ok: true });
 }
