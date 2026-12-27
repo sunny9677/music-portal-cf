@@ -126,7 +126,7 @@ async function handleApi(request, env, url, pathname, method) {
   if (pathname === '/api/search/log' && method === 'POST') return handleSearchLog(request, env);
   if (pathname === '/api/search/popular' && method === 'GET') return handlePopularKeywords(env);
   if (pathname === '/api/genres' && method === 'GET') return handleGenres(env);
-  if (pathname === '/api/collections' && method === 'GET') return handleCollections(env);
+  if (pathname === '/api/collections' && method === 'GET') return handleCollections(url, env);
   if (pathname === '/api/admin/reports' && method === 'GET') return handleAdminListReports(request, env, url);
   const adminReportMatch = pathname.match(/^\/api\/admin\/reports\/(\d+)$/);
   if (adminReportMatch && method === 'PATCH') return handleAdminUpdateReport(request, env, Number(adminReportMatch[1]));
@@ -382,8 +382,8 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
     title = '장르관 — 장르별 음악 탐색 | OMP';
     desc = 'Pop, K-Pop, Rock, R&B / Soul, Jazz, Classical, Latin, Electronic / Dance, Soundtrack / Instrumental, World 등 글로벌 표준 장르별 명곡을 한눈에 탐색합니다.';
   } else if (pathname === '/collections') {
-    title = '컬렉션 — 테마별 추천 선곡 | OMP';
-    desc = '드라이브, 감성 발라드, 레트로, 댄스스포츠 연습곡 등 테마별로 큐레이션한 추천 플레이리스트를 만나보세요.';
+    title = '컬렉션 — 분위기·상황·목적별 추천 선곡 | OMP';
+    desc = '드라이브, 감성 발라드, 집중·휴식, 신나는 댄스, 레트로 감성, 댄스스포츠 연습곡, 카페·재즈, 시대를 넘는 입문 명곡을 분위기와 상황에 맞게 골라 듣습니다.';
   } else if (pathname === '/search') {
     const q = (url.searchParams.get('q') || '').trim();
     title = q ? `"${q.slice(0, 40)}" 검색 결과 | OMP` : '통합 검색 | OMP';
@@ -771,6 +771,11 @@ async function handleChangePassword(request, env) {
 // Home Aggregate, Boards, Charts, Discovery, Eras, Autocomplete
 // =====================================================================
 
+// 논스톱 모음(1h+) 판별식 — content_type='mix' 이거나 제목/태그에 논스톱·모음·1시간 포함, 또는 길이 30분(1800초) 이상
+const MIX_SQL = `(COALESCE(p.content_type, 'song') = 'mix' OR p.wr_subject LIKE '%논스톱%' OR p.wr_subject LIKE '%모음%' OR p.wr_subject LIKE '%1시간%' OR p.tags LIKE '%모음%' OR p.tags LIKE '%논스톱%' OR p.tags LIKE '%1시간%' OR COALESCE(p.duration_min, 0) >= 30)`;
+// 차트관(단곡 전용)에서는 이 판별식에 걸리는 모음을 제외한다
+const SINGLE_SQL = `NOT ${MIX_SQL}`;
+
 const SONG_COLS = `p.wr_id, p.bo_table, p.ca_name, p.wr_subject, p.wr_artist, p.artist_slug,
   p.country, p.continent, p.sub_genre, p.release_year, p.era_decade, p.tags,
   p.content_type, p.duration_min, p.wr_status, p.wr_lang, p.title_en, p.title_ko, p.artist_en, p.wr_youtube_id, p.wr_content, p.story_text, p.wr_hit, p.like_count, p.play_count, p.is_mv, p.status, p.created_at,
@@ -824,18 +829,19 @@ async function handleCharts(url, env) {
   const tab = url.searchParams.get('tab') || 'top200';
   const filter = (url.searchParams.get('filter') || '').trim();
   let rows;
+  // 차트관 4개 탭(TOP 200 · 장르별 · 시대별 · 뮤직비디오)은 단곡만 노출 — 논스톱 모음(1h+)은 /discover?tab=mixes 에서만
   if (tab === 'genre' && filter) {
-    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.ca_name=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all();
+    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.ca_name=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all();
   } else if (tab === 'era' && filter) {
-    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.era_decade=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all();
+    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.era_decade=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all();
   } else if (tab === 'mv') {
-    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.is_mv=1 AND p.wr_youtube_id IS NOT NULL ORDER BY (p.wr_hit + p.like_count * 3) DESC LIMIT 200`).all();
+    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.is_mv=1 AND p.wr_youtube_id IS NOT NULL ORDER BY (p.wr_hit + p.like_count * 3) DESC LIMIT 200`).all();
   } else {
-    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY (p.wr_hit + p.like_count * 2 + p.play_count) DESC LIMIT 200`).all();
+    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} ORDER BY (p.wr_hit + p.like_count * 2 + p.play_count) DESC LIMIT 200`).all();
   }
   const [{ results: genres }, { results: eras }] = await Promise.all([
-    env.DB.prepare("SELECT ca_name, COUNT(*) AS cnt FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' GROUP BY ca_name ORDER BY cnt DESC, ca_name ASC").all(),
-    env.DB.prepare("SELECT era_decade, COUNT(*) AS cnt FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND era_decade != '' GROUP BY era_decade ORDER BY era_decade DESC").all(),
+    env.DB.prepare(`SELECT p.ca_name, COUNT(*) AS cnt FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} GROUP BY p.ca_name ORDER BY cnt DESC, p.ca_name ASC`).all(),
+    env.DB.prepare(`SELECT p.era_decade, COUNT(*) AS cnt FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.era_decade != '' GROUP BY p.era_decade ORDER BY p.era_decade DESC`).all(),
   ]);
   return json({ tab, filter, items: rows.results || [], genres: genres || [], eras: eras || [] });
 }
@@ -1911,28 +1917,50 @@ async function handleGenres(env) {
   return json({ genres: out });
 }
 
+// 분위기 · 상황 · 목적 전용 컬렉션 8종 (장르관 · 시대관과 겹치지 않게)
+// - tags: 쉼표로 구분된 태그와 '정확히 일치'할 때만 매칭 (',' || tags || ',' LIKE '%,태그,%')
+//   → 부분 문자열 매칭으로 '댄스'가 '댄스스포츠'에 걸리는 오매칭 방지
+// - ca_names: 장르(ca_name) 일치 (연주곡 · 재즈 등)
+// - min_hits: 조회수 기준 (시대를 넘는 입문 명곡)
 const COLLECTION_DEFS = [
-  { slug: 'drive', title: '드라이브', desc: '창을 열고 달리며 듣기 좋은 신나는 곡', tags: ['드라이브', '신나는곡', '디스코', '올드팝'] },
-  { slug: 'ballad', title: '감성 발라드', desc: '조용히 마음을 적시는 발라드', tags: ['발라드', '록발라드', 'R&B'] },
-  { slug: 'retro', title: '레트로', desc: '다시 들어도 반가운 옛 감성', tags: ['레트로', '7080', '추억', '올드팝', '1970년대', '1980년대'] },
-  { slug: 'dance-sport', title: '댄스스포츠 연습곡', desc: '왈츠 · 룸바 · 지터벅 등 연습용 리듬', tags: ['댄스스포츠', '왈츠', '룸바', '지터벅', '연습곡'] },
-  { slug: 'jpop', title: 'J-POP · 일본 명곡', desc: '1990년대 일본 명곡부터', tags: ['일본음악', 'J-pop', 'J-rock', '일본명곡'] },
-  { slug: 'rock', title: '록 명곡', desc: '기타가 울리는 록의 고전', tags: ['록', '록명곡', '그런지', 'J-rock', '헤비메탈'] },
-  { slug: 'idol', title: '1세대 아이돌', desc: '그 시절을 지배한 아이돌', tags: ['1세대 아이돌', '아이돌', 'K-pop'] },
-  { slug: 'focus', title: '집중 · 휴식', desc: '공부, 일, 휴식에 어울리는 1시간 모음', tags: ['집중', '휴식', '1시간', '피아노', '로파이', '카페'] },
-  { slug: '90s', title: '1990년대 명곡', desc: '90년대를 빛낸 글로벌 명곡', tags: ['1990년대'] },
-  { slug: 'korean', title: '한국가요 명곡', desc: '세대를 아우르는 한국가요', tags: ['한국가요', '가요', 'K-pop'] },
-  { slug: 'world', title: '월드 뮤직', desc: '영국·미국·스웨덴 등 해외 명곡', tags: ['영국음악', '미국팝', '영국팝', '스웨덴', '미국록'] },
-  { slug: 'dance', title: '신나는 댄스', desc: '리듬에 몸을 맡기는 댄스곡', tags: ['댄스', '디스코', '신나는곡', 'K-pop'] },
+  { slug: 'drive', title: '드라이브', desc: '창을 열고 달리며 듣기 좋은 신나는 템포 · 디스코 · 팝 · 록', tags: ['드라이브', '디스코', '신나는곡', '댄스팝', '올드팝', '브릿팝', 'Thriller'] },
+  { slug: 'ballad', title: '감성 발라드', desc: '밤에 조용히 듣기 좋은 잔잔한 감성 곡', tags: ['발라드', '록발라드', '영화음악'] },
+  { slug: 'focus', title: '집중 · 휴식', desc: '공부 · 작업 · 휴식에 어울리는 피아노 · 연주곡 · 로파이 · 카페 음악', tags: ['피아노', '휴식', '집중', '로파이', '카페', '작업'], ca_names: ['Soundtrack / Instrumental', 'Classical'] },
+  { slug: 'dance', title: '신나는 댄스', desc: '에너지 넘치는 파티 · 리듬 곡', tags: ['댄스', '디스코', '댄스팝', '신나는곡', '1세대 아이돌', '아이돌', '힙합', '뉴잭스윙', '걸그룹', 'K-pop'] },
+  { slug: 'retro', title: '레트로 감성', desc: '추억의 올드팝과 레트로 무드', tags: ['레트로', '7080', '추억', '올드팝', '1970년대', '1980년대'] },
+  { slug: 'dance-sport', title: '댄스스포츠 연습곡', desc: '왈츠 · 룸바 · 지터벅 · 차차차 — 연습용 리듬', tags: ['댄스스포츠', '왈츠', '룸바', '지터벅', '차차차', '연습곡', '볼룸'] },
+  { slug: 'cafe-jazz', title: '카페 · 재즈', desc: '재즈 · 스윙 · 라틴 무드로 채우는 카페 음악', tags: ['재즈', '스윙', '라틴', '볼레로', '로파이', '카페', '소울'], ca_names: ['Jazz'] },
+  { slug: 'classics', title: '시대를 넘는 입문 명곡', desc: '조회수와 인지도가 높은 대표 명곡 모음', tags: ['명곡', '일본명곡', '록명곡', '클래식록'], min_hits: 100 },
 ];
 
-async function handleCollections(env) {
+function collectionWhere(def) {
+  const clauses = [];
+  const params = [];
+  for (const t of def.tags || []) { clauses.push("(',' || p.tags || ',') LIKE ?"); params.push(`%,${t},%`); }
+  for (const c of def.ca_names || []) { clauses.push('p.ca_name = ?'); params.push(c); }
+  if (def.min_hits) { clauses.push('p.wr_hit >= ?'); params.push(def.min_hits); }
+  return { sql: clauses.length ? `(${clauses.join(' OR ')})` : '1=0', params };
+}
+
+async function handleCollections(url, env) {
+  const slug = (url.searchParams.get('slug') || '').trim();
+  const base = "p.bo_table = 'music' AND p.status = 'active' AND p.wr_status = 'published'";
+  // 상세: /api/collections?slug=drive → 해당 컬렉션 전체 목록 (클릭 시 필터된 목록)
+  if (slug) {
+    const def = COLLECTION_DEFS.find((d) => d.slug === slug);
+    if (!def) return json({ error: '컬렉션을 찾을 수 없습니다.' }, 404);
+    const where = collectionWhere(def);
+    const [cntRow, itemsRes] = await Promise.all([
+      env.DB.prepare(`SELECT COUNT(*) AS cnt FROM posts p WHERE ${base} AND ${where.sql}`).bind(...where.params).first(),
+      env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE ${base} AND ${where.sql} ORDER BY p.wr_hit DESC, p.wr_id DESC LIMIT 100`).bind(...where.params).all(),
+    ]);
+    return json({ collection: { slug: def.slug, title: def.title, desc: def.desc, tags: def.tags, cnt: Number(cntRow?.cnt || 0), items: itemsRes.results || [] } });
+  }
   const collections = [];
   for (const def of COLLECTION_DEFS) {
-    const likes = def.tags.map(() => 'p.tags LIKE ?').join(' OR ');
-    const params = def.tags.map((t) => `%${t}%`);
-    const cntRow = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM posts p WHERE p.bo_table = 'music' AND p.status = 'active' AND p.wr_status = 'published' AND (${likes})`).bind(...params).first();
-    const top = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table = 'music' AND p.status = 'active' AND p.wr_status = 'published' AND (${likes}) ORDER BY p.wr_hit DESC, p.wr_id DESC LIMIT 4`).bind(...params).all();
+    const where = collectionWhere(def);
+    const cntRow = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM posts p WHERE ${base} AND ${where.sql}`).bind(...where.params).first();
+    const top = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE ${base} AND ${where.sql} ORDER BY p.wr_hit DESC, p.wr_id DESC LIMIT 4`).bind(...where.params).all();
     collections.push({ slug: def.slug, title: def.title, desc: def.desc, tags: def.tags, cnt: Number(cntRow?.cnt || 0), top: top.results || [] });
   }
   const { results: tagRows } = await env.DB.prepare("SELECT tags FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND tags != ''").all();
