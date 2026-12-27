@@ -71,6 +71,8 @@ a { color: inherit; text-decoration: none; }
   background: linear-gradient(135deg, #101534, #4c1d95);
   color: #fff;
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.2);
+  /* v4.6: 모바일 스크롤 숨김/복귀 부드러운 전환 */
+  transition: transform 0.22s ease;
 }
 .header-inner {
   max-width: 1360px;
@@ -500,8 +502,9 @@ a { color: inherit; text-decoration: none; }
     box-shadow: 0 8px 24px rgba(0,0,0,0.4);
   }
   .header-user-menu.open { display: flex; }
-  .main-nav { order: 3; width: 100%; flex: 1 0 100%; }
-  .main-nav a { padding: 4px 7px; font-size: 12.5px; }
+  /* v4.6: 홈 삭제 후 7개 메뉴가 390px·360px에서도 1줄 (flex:1 균등 분배 + 좁은 여백) */
+  .main-nav { order: 3; width: 100%; flex: 1 0 100%; flex-wrap: nowrap; gap: 0; justify-content: space-between; }
+  .main-nav a { flex: 1 0 auto; padding: 5px 2px; font-size: 12px; text-align: center; letter-spacing: -0.3px; }
   .header-search { display: block; order: 4; flex: 1 0 100%; width: 100%; max-width: none; min-width: 0; }
   .header-search input { padding: 6px 12px; font-size: 13px; }
   .suggest-box { top: 36px; }
@@ -512,20 +515,21 @@ a { color: inherit; text-decoration: none; }
     gap: 7px; padding: 6px 8px; align-items: stretch;
   }
   .radio-iframe-wrap { margin: 0; }
-  .radio-body { height: 200px; width: auto; min-width: 0; justify-content: center; gap: 6px; }
+  /* v4.6: 우측 패널이 200px 높이를 위~아래 꽉 채우도록 space-between + stretch (위·아래 빈 공간 제거) */
+  .radio-body { height: 200px; width: auto; min-width: 0; align-self: stretch; flex-direction: column; justify-content: space-between; gap: 4px; padding: 2px 0; }
   .radio-badge-row { display: none; }
-  .radio-now { min-width: 0; }
-  .radio-now-title { font-size: 12.5px; line-height: 1.25; -webkit-line-clamp: 2; }
-  .radio-now-artist { font-size: 10.5px; margin-top: 1px; }
-  .radio-controls { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
-  .rp-btn { min-width: 0; width: 100%; height: 26px; padding: 2px 0; font-size: 12.5px; border-radius: 6px; }
+  .radio-now { min-width: 0; flex: 0 0 auto; }
+  .radio-now-title { font-size: 13px; line-height: 1.28; -webkit-line-clamp: 2; }
+  .radio-now-artist { font-size: 11px; margin-top: 2px; }
+  .radio-controls { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; flex: 0 0 auto; }
+  .rp-btn { min-width: 0; width: 100%; height: 30px; padding: 2px 0; font-size: 13px; border-radius: 6px; }
   #radioCollapseBtn { display: none; }
-  .radio-mobile-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
+  .radio-mobile-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; flex: 0 0 auto; }
   .rm-tab {
     display: flex; align-items: center; justify-content: center; gap: 2px;
-    min-width: 0; height: 24px; padding: 0 3px;
+    min-width: 0; height: 28px; padding: 0 3px;
     background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.2);
-    border-radius: 6px; font-size: 10px; font-weight: 800; cursor: pointer; white-space: nowrap; overflow: hidden;
+    border-radius: 6px; font-size: 10.5px; font-weight: 800; cursor: pointer; white-space: nowrap; overflow: hidden;
   }
   .rm-tab.active { background: var(--accent); color: #0f172a; border-color: var(--accent); }
 
@@ -586,8 +590,13 @@ a { color: inherit; text-decoration: none; }
   .header-search { max-width: 180px; }
 }
 @media (max-width: 720px) {
-  .main-nav { flex-wrap: wrap; }
+  /* v4.6: 7개 메뉴(홈 제거) 1줄 유지 — 좁은 폭에서는 글자·여백만 살짝 압축 */
+  .main-nav { flex-wrap: nowrap; }
+  .main-nav a { padding: 5px 2px; font-size: 12px; letter-spacing: -0.3px; }
   .genre-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 370px) {
+  .main-nav a { padding: 5px 1px; font-size: 11.2px; letter-spacing: -0.45px; }
 }
 
 /* ===== 사람용 사이트맵 (/sitemap) ===== */
@@ -609,13 +618,19 @@ a { color: inherit; text-decoration: none; }
    - PC 모드: <meta viewport> width=1280  → 폰에서도 PC 2단 포털 레이아웃 그대로 축소 표시
    - 모바일 모드: PC(721px+)에서 390px 폰 프리뷰로 중앙 정렬 (아래 규칙 = 720px 이하 모바일 규칙 재적용)
    ===================================================================== */
-.view-mode-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin: 2px 0 10px; }
-.view-mode-label { font-size: 11.5px; font-weight: 700; color: var(--muted); margin-right: 2px; }
-.view-mode-btn { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); border-radius: 99px; padding: 5px 11px; font-size: 12px; font-weight: 800; cursor: pointer; line-height: 1.2; white-space: nowrap; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
-.view-mode-btn:hover { border-color: var(--purple-bright); color: var(--purple-bright); }
-.view-mode-btn.is-active { background: var(--purple-bright); border-color: var(--purple-bright); color: #fff; box-shadow: 0 2px 8px rgba(124, 58, 237, 0.35); }
-.view-mode-btn.view-mode-auto { font-size: 11.5px; padding: 4px 9px; opacity: 0.85; }
-.view-mode-btn.view-mode-auto.is-auto { border-color: var(--purple-bright); color: var(--purple-bright); opacity: 1; }
+/* v4.6: 카피라이트 아래 은은한 반투명 스타일 (opacity 0.42 → 호버/포커스 0.85) */
+.footer-copy { margin: 0; }
+.view-mode-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; margin: 12px 0 0; opacity: 0.42; transition: opacity 0.18s ease; }
+.view-mode-switch:hover, .view-mode-switch:focus-within { opacity: 0.85; }
+.view-mode-label { font-size: 11px; font-weight: 700; color: var(--muted); margin-right: 2px; }
+.view-mode-btn { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 99px; padding: 4px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer; line-height: 1.2; white-space: nowrap; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+.view-mode-btn:hover, .view-mode-btn:focus-visible { border-color: var(--muted); background: rgba(255,255,255,0.06); }
+[data-theme="light"] .view-mode-btn:hover, [data-theme="light"] .view-mode-btn:focus-visible { background: rgba(0,0,0,0.04); }
+.view-mode-btn.is-active { background: rgba(255,255,255,0.09); border-color: rgba(255,255,255,0.4); color: var(--text); box-shadow: none; }
+[data-theme="light"] .view-mode-btn.is-active { background: rgba(0,0,0,0.05); border-color: rgba(0,0,0,0.32); }
+.view-mode-btn.view-mode-auto { font-size: 11px; padding: 3px 8px; }
+.view-mode-btn.view-mode-auto.is-auto { border-color: rgba(255,255,255,0.4); color: var(--text); opacity: 1; }
+[data-theme="light"] .view-mode-btn.view-mode-auto.is-auto { border-color: rgba(0,0,0,0.32); }
 
 /* PC(721px+)에서 '모바일 모드' 강제 — 390px 폰 프레임 미리보기 */
 @media (min-width: 721px) {
@@ -642,23 +657,23 @@ a { color: inherit; text-decoration: none; }
   html[data-view-mode="mobile"] .btn-chip { padding: 4px 7px; font-size: 11px; }
   html[data-view-mode="mobile"] .header-user-menu { display: none; position: absolute; top: 36px; right: 0; background: #1e1b4b; border: 1px solid rgba(255,255,255,0.22); border-radius: 10px; padding: 8px; flex-direction: column; align-items: stretch; min-width: 140px; z-index: 300; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
   html[data-view-mode="mobile"] .header-user-menu.open { display: flex; }
-  html[data-view-mode="mobile"] .main-nav { order: 3; width: 100%; flex: 1 0 100%; }
-  html[data-view-mode="mobile"] .main-nav a { padding: 4px 7px; font-size: 12.5px; }
+  html[data-view-mode="mobile"] .main-nav { order: 3; width: 100%; flex: 1 0 100%; flex-wrap: nowrap; gap: 0; justify-content: space-between; }
+  html[data-view-mode="mobile"] .main-nav a { flex: 1 0 auto; padding: 5px 2px; font-size: 12px; text-align: center; letter-spacing: -0.3px; }
   html[data-view-mode="mobile"] .header-search { display: block; order: 4; flex: 1 0 100%; width: 100%; max-width: none; min-width: 0; }
   html[data-view-mode="mobile"] .header-search input { padding: 6px 12px; font-size: 13px; }
   html[data-view-mode="mobile"] .suggest-box { top: 36px; }
   html[data-view-mode="mobile"] .radio-player-inner { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 7px; padding: 6px 8px; align-items: stretch; }
   html[data-view-mode="mobile"] .radio-iframe-wrap { margin: 0; }
-  html[data-view-mode="mobile"] .radio-body { height: 200px; width: auto; min-width: 0; justify-content: center; gap: 6px; }
+  html[data-view-mode="mobile"] .radio-body { height: 200px; width: auto; min-width: 0; align-self: stretch; flex-direction: column; justify-content: space-between; gap: 4px; padding: 2px 0; }
   html[data-view-mode="mobile"] .radio-badge-row { display: none; }
-  html[data-view-mode="mobile"] .radio-now { min-width: 0; }
-  html[data-view-mode="mobile"] .radio-now-title { font-size: 12.5px; line-height: 1.25; -webkit-line-clamp: 2; }
-  html[data-view-mode="mobile"] .radio-now-artist { font-size: 10.5px; margin-top: 1px; }
-  html[data-view-mode="mobile"] .radio-controls { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
-  html[data-view-mode="mobile"] .rp-btn { min-width: 0; width: 100%; height: 26px; padding: 2px 0; font-size: 12.5px; border-radius: 6px; }
+  html[data-view-mode="mobile"] .radio-now { min-width: 0; flex: 0 0 auto; }
+  html[data-view-mode="mobile"] .radio-now-title { font-size: 13px; line-height: 1.28; -webkit-line-clamp: 2; }
+  html[data-view-mode="mobile"] .radio-now-artist { font-size: 11px; margin-top: 2px; }
+  html[data-view-mode="mobile"] .radio-controls { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; flex: 0 0 auto; }
+  html[data-view-mode="mobile"] .rp-btn { min-width: 0; width: 100%; height: 30px; padding: 2px 0; font-size: 13px; border-radius: 6px; }
   html[data-view-mode="mobile"] #radioCollapseBtn { display: none; }
-  html[data-view-mode="mobile"] .radio-mobile-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
-  html[data-view-mode="mobile"] .rm-tab { display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 0; height: 24px; padding: 0 3px; background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; font-size: 10px; font-weight: 800; cursor: pointer; white-space: nowrap; overflow: hidden; }
+  html[data-view-mode="mobile"] .radio-mobile-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; flex: 0 0 auto; }
+  html[data-view-mode="mobile"] .rm-tab { display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 0; height: 28px; padding: 0 3px; background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; font-size: 10.5px; font-weight: 800; cursor: pointer; white-space: nowrap; overflow: hidden; }
   html[data-view-mode="mobile"] .rm-tab.active { background: var(--accent); color: #0f172a; border-color: var(--accent); }
   html[data-view-mode="mobile"] .radio-queue-panel { display: none; position: fixed; left: 8px; right: 8px; bottom: calc(var(--radio-h, 0px) + 6px); height: auto; max-height: 42vh; z-index: 520; overflow: hidden; background: linear-gradient(135deg, #0f172a, #1e1b4b); border: 1px solid rgba(56,189,248,0.55); border-radius: 12px; box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.5); padding: 8px 10px; }
   html[data-view-mode="mobile"] .radio-queue-panel.drawer-open { display: flex; }
@@ -672,10 +687,22 @@ a { color: inherit; text-decoration: none; }
   html[data-view-mode="mobile"] .rd-num { flex-basis: 16px; }
   html[data-view-mode="mobile"] .radio-player-bar.collapsed .radio-iframe-wrap, html[data-view-mode="mobile"] .radio-player-bar.collapsed .radio-queue-panel { display: none; }
   html[data-view-mode="mobile"] .radio-player-bar.collapsed .radio-body { height: auto; flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; }
-  html[data-view-mode="mobile"] .main-nav { flex-wrap: wrap; }
+  html[data-view-mode="mobile"] .main-nav { flex-wrap: nowrap; }
   html[data-view-mode="mobile"] .genre-grid { grid-template-columns: minmax(0, 1fr); }
   /* 고정(fixed) 요소는 390px 프레임 폭에 맞춰 중앙 정렬 */
   html[data-view-mode="mobile"] .radio-player-bar { left: 50%; right: auto; width: 390px; transform: translateX(-50%); }
   html[data-view-mode="mobile"] .radio-queue-panel { left: 50%; right: auto; width: 374px; transform: translateX(-50%); }
   html[data-view-mode="mobile"] .toast { left: 50%; right: auto; transform: translateX(-50%); }
 }
+
+/* =====================================================================
+   v4.6 모바일 스크롤 시 상단 헤더 숨김 (app.js가 .header-hidden 토글)
+   - 모바일(≤720px) 및 data-view-mode="mobile" 390px 프리뷰에서만 적용
+   ===================================================================== */
+@media (max-width: 720px) {
+  .site-header.header-hidden { transform: translateY(-100%); }
+}
+@media (min-width: 721px) {
+  html[data-view-mode="mobile"] .site-header.header-hidden { transform: translateY(-100%); }
+}
+

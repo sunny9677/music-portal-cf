@@ -119,6 +119,7 @@ function updateNavAuth() {
 
 function navigate(path) {
   $('#headerUserMenu')?.classList.remove('open');
+  resetHeaderHiddenClass();
   if (location.pathname + location.search !== path) history.pushState({}, '', path);
   renderRoute();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -958,7 +959,8 @@ $('#langToggleBtn').addEventListener('click', () => {
   state.lang = state.lang === 'ko' ? 'en' : 'ko';
   const dict = I18N[state.lang];
   const links = document.querySelectorAll('.main-nav a');
-  const keys = ['home', 'artists', 'genres', 'eras', 'collections', 'charts', 'magazine', 'discover'];
+  // v4.6: 홈 링크 제거 → 남은 7개 메뉴 순서
+  const keys = ['artists', 'genres', 'eras', 'collections', 'charts', 'magazine', 'discover'];
   links.forEach((a, i) => { if (keys[i]) a.textContent = dict[keys[i]]; });
   toast(`언어 슬롯 전환: ${state.lang.toUpperCase()}`);
 });
@@ -1086,6 +1088,7 @@ function applyViewMode(mode) {
   const meta = document.querySelector('meta[name="viewport"]');
   if (meta) meta.setAttribute('content', m === 'pc' ? 'width=1280' : 'width=device-width, initial-scale=1.0');
   syncViewModeUi(m);
+  if (!(m === 'mobile' || isMobileViewportNow())) resetHeaderHiddenClass();
   try { syncRadioHeight(); } catch {}
 }
 function setViewMode(mode, notify = true) {
@@ -1109,6 +1112,52 @@ if (typeof window.matchMedia === 'function') {
   else if (vmmq.addListener) vmmq.addListener(onViewportChange);
   window.addEventListener('resize', onViewportChange);
 }
+
+// =====================================================================
+// v4.6 모바일 스크롤 시 상단 헤더 자동 숨김/복귀
+//   · 모바일(≤720px 또는 data-view-mode="mobile")에서 아래로 스크롤(scrollY > 80)하면 헤더를 위로 숨김(translateY(-100%))
+//   · 위로 스크롤하거나 맨 위 근처(scrollY ≤ 40)면 다시 표시
+//   · 검색 입력 중 / 검색 제안 열림 / 사용자 메뉴 열림 / 동라디오 드로어 열림 중에는 숨기지 않음
+// =====================================================================
+function isMobileHeaderMode() {
+  return isMobileViewportNow() || document.documentElement.dataset.viewMode === 'mobile';
+}
+function resetHeaderHiddenClass() {
+  const header = document.querySelector('.site-header');
+  if (header) header.classList.remove('header-hidden');
+}
+(function initMobileHeaderAutoHide() {
+  const header = document.querySelector('.site-header');
+  if (!header) return;
+  let lastY = Math.max(0, window.scrollY || 0);
+  let ticking = false;
+  const keepVisible = () => {
+    const ae = document.activeElement;
+    if (ae && (ae.id === 'globalSearchInput' || (header.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')))) return true;
+    const sb = document.querySelector('#searchSuggest');
+    if (sb && !sb.hidden) return true;
+    const um = document.querySelector('#headerUserMenu');
+    if (um && um.classList.contains('open')) return true;
+    if (state.radio.drawerOpen) return true;
+    return false;
+  };
+  function onScroll() {
+    if (ticking) return;
+    ticking = true;
+    window.requestAnimationFrame(() => {
+      ticking = false;
+      const y = Math.max(0, window.scrollY || 0);
+      const dy = y - lastY;
+      if (!isMobileHeaderMode()) { header.classList.remove('header-hidden'); lastY = y; return; }
+      if (y <= 40 || keepVisible()) header.classList.remove('header-hidden');
+      else if (dy > 2 && y > 80) header.classList.add('header-hidden');
+      else if (dy < -2) header.classList.remove('header-hidden');
+      lastY = y;
+    });
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', () => { if (!isMobileHeaderMode()) header.classList.remove('header-hidden'); });
+})();
 
 (async function init() {
   const savedTheme = localStorage.getItem('mp_theme'); if (savedTheme) document.documentElement.dataset.theme = savedTheme;
