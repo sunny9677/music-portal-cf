@@ -551,3 +551,35 @@ a { color: inherit; text-decoration: none; }
   .radio-player-bar.collapsed .radio-body { height: auto; flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; }
 }
 
+
+
+/* =====================================================================
+   v4.0 리자 최종 완성판 — 쪽지 배지 · 장르관 · 컬렉션 · 헤더 8메뉴 압축
+   ===================================================================== */
+.msg-badge { display: inline-block; background: #ef4444; color: #fff; border-radius: 99px; font-size: 10px; font-weight: 900; padding: 0 5px; margin-left: 3px; line-height: 1.5; }
+.btn-chip { padding: 5px 7px; font-size: 11.5px; }
+.main-nav { flex-wrap: nowrap; }
+.main-nav a { padding: 6px 6px; font-size: 13px; }
+
+.genre-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.genre-card { border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: var(--surface-alt); min-width: 0; }
+.genre-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.genre-head h3 { margin: 0; font-size: 16px; }
+.genre-mini { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.genre-mini-item { display: flex; flex-direction: column; gap: 2px; font-size: 12px; min-width: 0; }
+.genre-mini-item img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; display: block; }
+.genre-mini-item span { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.genre-mini-item small { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.collection-block { border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 16px; }
+.collection-block:last-of-type { border-bottom: none; }
+
+@media (max-width: 1150px) and (min-width: 721px) {
+  .main-nav a { padding: 5px 4px; font-size: 12px; }
+  .btn-chip { padding: 4px 5px; font-size: 11px; }
+  .header-search { max-width: 180px; }
+}
+@media (max-width: 720px) {
+  .main-nav { flex-wrap: wrap; }
+  .genre-grid { grid-template-columns: minmax(0, 1fr); }
+}
