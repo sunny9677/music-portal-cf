@@ -872,7 +872,7 @@ async function renderAdmin(params) {
     $('#settingsForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ site_name: $('#stName').value, site_operator: $('#stOp').value, seo_title: $('#stSeoTitle').value, seo_description: $('#stSeoDesc').value, adsense_enabled: $('#stAds').value, adsense_client: $('#stAdsClient').value, radio_autoplay: $('#stAutoplay').value, shop_enabled: $('#stShop').value }) });
-      $('#brandSiteName').textContent = $('#stName').value; toast('환경설정 저장 완료');
+      const bn = $('#brandSiteName'); if (bn) bn.textContent = $('#stName').value; toast('환경설정 저장 완료');
     });
   } else if (tab === 'members') {
     const { members } = await api('/api/admin/members');
@@ -1055,7 +1055,7 @@ $('#globalSearchForm').addEventListener('submit', (e) => { e.preventDefault(); c
 
 (async function init() {
   const savedTheme = localStorage.getItem('mp_theme'); if (savedTheme) document.documentElement.dataset.theme = savedTheme;
-  try { const [me, st] = await Promise.all([api('/api/auth/me'), api('/api/settings')]); state.user = me.user; state.settings = st.settings || {}; if (state.settings.site_name) $('#brandSiteName').textContent = state.settings.site_name; } catch { state.user = null; }
+  try { const [me, st] = await Promise.all([api('/api/auth/me'), api('/api/settings')]); state.user = me.user; state.settings = st.settings || {}; if (state.settings.site_name) { const bn = $('#brandSiteName'); if (bn) bn.textContent = state.settings.site_name; } } catch { state.user = null; }
   applyRadioModeUi();
   updateNavAuth(); await renderRoute();
 })();
@@ -1288,7 +1288,7 @@ function renderStaticInfo(type) {
   const wrap = (title, inner) => `<div class="panel detail-layout"><h1>${title}</h1>${inner}</div>`;
   if (type === 'about') {
     root().innerHTML = wrap('사이트 소개', `
-      <p>뮤직포털은 전 세계의 노래와 아티스트를 <strong>장르 · 시대 · 테마 · 아티스트</strong>의 축으로 탐색하는 글로벌 음악 디렉토리입니다. 공식 YouTube 영상 임베드와 함께, 곡마다 배경 이야기와 감상 포인트를 직접 정리해 제공합니다.</p>
+      <p>OMP(Open Music Platform)는 전 세계의 노래와 아티스트를 <strong>장르 · 시대 · 테마 · 아티스트</strong>의 축으로 탐색하는 글로벌 음악 디렉토리입니다. 공식 YouTube 영상 임베드와 함께, 곡마다 배경 이야기와 감상 포인트를 직접 정리해 제공합니다.</p>
       <h3>이런 것을 할 수 있습니다</h3>
       <ul>
         <li><strong>차트관</strong> — TOP 200 · 장르별 · 시대별 · 뮤직비디오 차트</li>
@@ -1304,7 +1304,7 @@ function renderStaticInfo(type) {
   }
   if (type === 'privacy') {
     root().innerHTML = wrap('개인정보처리방침', `
-      <p>뮤직포털(이하 "사이트")은 이용자의 개인정보를 최소한으로 수집하며, 아래와 같이 처리합니다.</p>
+      <p>OMP(Open Music Platform, 이하 "사이트")는 이용자의 개인정보를 최소한으로 수집하며, 아래와 같이 처리합니다.</p>
       <h3>1. 수집하는 항목</h3>
       <ul><li>회원가입 시: 아이디, 닉네임, 이름, 이메일 주소, 비밀번호(단방향 PBKDF2-SHA256 해시로만 저장)</li><li>서비스 이용 중 자동 생성: 재생 기록, 좋아한 음악, 스크랩, 댓글, 쪽지, 접속 세션 정보</li><li>문의하기: 이름, 이메일, 문의 내용</li></ul>
       <h3>2. 이용 목적</h3>
@@ -1321,7 +1321,7 @@ function renderStaticInfo(type) {
   }
   if (type === 'terms') {
     root().innerHTML = wrap('이용약관', `
-      <h3>제1조 (목적)</h3><p>이 약관은 뮤직포털이 제공하는 음악 정보 탐색, 커뮤니티, 재생 서비스의 이용 조건과 절차를 정합니다.</p>
+      <h3>제1조 (목적)</h3><p>이 약관은 OMP(Open Music Platform)가 제공하는 음악 정보 탐색, 커뮤니티, 재생 서비스의 이용 조건과 절차를 정합니다.</p>
       <h3>제2조 (회원의 의무)</h3><p>회원은 타인의 저작권을 존중해야 하며, 가사 전문·음원 파일·불법 복제물을 게시하거나 공유해서는 안 됩니다. 스팸, 비방, 허위 정보, 음란물 게시는 금지되며 관리자에 의해 숨김·삭제될 수 있습니다.</p>
       <h3>제3조 (게시물 관리)</h3><p>사이트는 게시판별 승인제를 운영할 수 있으며, 신고된 게시물·댓글은 검토 후 숨김 또는 삭제 조치될 수 있습니다.</p>
       <h3>제4조 (콘텐츠의 출처)</h3><p>모든 영상은 YouTube 공식 임베드로 제공되며, 곡 해설과 아티스트 소개는 사이트가 직접 작성한 오리지널 콘텐츠입니다. 외부 콘텐츠의 권리는 각 권리자에게 있습니다.</p>
@@ -1388,7 +1388,7 @@ async function renderAdmin(params) {
     $('#settingsForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ site_name: $('#stName').value, site_operator: $('#stOp').value, seo_title: $('#stSeoTitle').value, seo_description: $('#stSeoDesc').value, adsense_enabled: $('#stAds').value, adsense_client: $('#stAdsClient').value, radio_autoplay: $('#stAutoplay').value, shop_enabled: $('#stShop').value }) });
-      $('#brandSiteName').textContent = $('#stName').value; toast('환경설정 저장 완료');
+      const bn = $('#brandSiteName'); if (bn) bn.textContent = $('#stName').value; toast('환경설정 저장 완료');
     });
   } else if (tab === 'members') {
     const { members } = await api('/api/admin/members');
