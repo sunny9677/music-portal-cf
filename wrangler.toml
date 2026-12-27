@@ -5,7 +5,7 @@ compatibility_date = "2026-01-01"
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/", "/index.html", "/api/*", "/robots.txt", "/sitemap.xml", "/song/*", "/artist/*", "/board/*", "/charts", "/charts/*", "/eras", "/discover", "/my-music", "/artists", "/about", "/privacy", "/terms", "/contact", "/genres", "/collections", "/search", "/messages", "/login", "/write", "/account", "/admin"]
+run_worker_first = ["/", "/index.html", "/api/*", "/robots.txt", "/sitemap.xml", "/song/*", "/artist/*", "/board/*", "/charts", "/charts/*", "/eras", "/discover", "/my-music", "/artists", "/about", "/privacy", "/terms", "/contact", "/genres", "/collections", "/search", "/messages", "/login", "/write", "/account", "/admin", "/sitemap"]
 
 [[d1_databases]]
 binding = "DB"
