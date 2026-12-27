@@ -1,8 +1,8 @@
 /* 뮤직 포털 v4.0 리자 최종 완성판 SPA 클라이언트 (Zero-dependency) */
 const MUSIC_CATEGORIES = [
-  '가요·K-POP', '팝', '록', 'R&B·힙합', '일렉트로닉·디스코',
-  '댄스스포츠', '왈츠', '룸바', '지터벅', '트로트',
-  '재즈·클래식', 'OST·뉴에이지', '곡 이야기·감상 포인트',
+  'Pop', 'K-Pop', 'Rock', 'R&B / Soul', 'Jazz', 'Classical',
+  'Latin', 'Electronic / Dance', 'Soundtrack / Instrumental', 'World',
+  'Hip-Hop', 'Folk / Country',
 ];
 const BOARD_SKINS = [
   { id: 'list', label: '기본 목록형 (list)' },
@@ -648,7 +648,7 @@ async function renderHome() {
 
         <section class="panel"><div class="panel-head"><h2>지금 인기 있는 곡</h2><a class="more-link" href="/charts?tab=top200" data-link="/charts?tab=top200">차트 전체 →</a></div>${marqueeShelfHtml(data.shelves.popular)}</section>
         <section class="panel"><div class="panel-head"><h2>1970s ~ 1990s 레전드 명곡</h2><a class="more-link" href="/eras" data-link="/eras">시대관 →</a></div>${marqueeShelfHtml(data.shelves.retro)}</section>
-        <section class="panel"><div class="panel-head"><h2>댄스스포츠 연습곡 (왈츠·룸바·지터벅)</h2><a class="more-link" href="/charts?tab=genre&filter=${encodeURIComponent('댄스스포츠')}" data-link="/charts?tab=genre&filter=${encodeURIComponent('댄스스포츠')}">더 보기 →</a></div>${marqueeShelfHtml(data.shelves.dance)}</section>
+        <section class="panel"><div class="panel-head"><h2>댄스스포츠 연습곡 (왈츠·룸바·지터벅)</h2><a class="more-link" href="/discover?tab=tags&tag=${encodeURIComponent('댄스스포츠')}" data-link="/discover?tab=tags&tag=${encodeURIComponent('댄스스포츠')}">더 보기 →</a></div>${marqueeShelfHtml(data.shelves.dance)}</section>
         <section class="panel"><div class="panel-head"><h2>국가별 · 글로벌 명곡</h2><a class="more-link" href="/discover?tab=trending" data-link="/discover?tab=trending">발견 →</a></div>${marqueeShelfHtml(data.shelves.global)}</section>
       </div>
 
