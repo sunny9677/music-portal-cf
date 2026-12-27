@@ -382,7 +382,23 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
   } else if (pathname === '/search') {
     const q = (url.searchParams.get('q') || '').trim();
     title = q ? `"${q.slice(0, 40)}" 검색 결과 | 뮤직포털` : '통합 검색 | 뮤직포털';
-  } else if (pathname === '/messages' || pathname === '/account' || pathname === '/write' || pathname === '/admin' || pathname === '/login') {
+  } else if (pathname === '/artists') {
+    title = '아티스트관 — 글로벌 아티스트 디렉토리 | 뮤직포털';
+    desc = 'ㄱ~ㅎ · A~Z 색인과 검색으로 전 세계 아티스트를 찾고 대표곡과 소개를 한눈에 봅니다.';
+  } else if (pathname === '/discover') {
+    title = '발견 — 추천 · 인기 · 태그 · 논스톱 모음 | 뮤직포털';
+    desc = '에디터 추천, 인기 급상승, 태그, 1시간 논스톱 모음, 최근 들은 곡까지 새로운 음악을 만나는 곳입니다.';
+  } else if (pathname === '/messages') {
+    title = '쪽지함 | 뮤직포털';
+  } else if (pathname === '/login') {
+    title = '로그인 · 회원가입 | 뮤직포털';
+  } else if (pathname === '/write') {
+    title = '곡 · 글 등록 | 뮤직포털';
+  } else if (pathname === '/my-music') {
+    title = '내 음악 — 맞춤 추천 · 최근 들은 곡 · 좋아한 음악 | 뮤직포털';
+  } else if (pathname === '/admin') {
+    title = '관리자 센터 | 뮤직포털';
+  } else if (pathname === '/account') {
     title = '내 계정 | 뮤직포털';
   } else if (pathname === '/eras') {
     title = '시대관 & 연도별 스토리 아카이브 | 뮤직포털';
