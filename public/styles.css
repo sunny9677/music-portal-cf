@@ -321,7 +321,8 @@ a { color: inherit; text-decoration: none; }
   width: 200px; height: 200px; min-width: 200px; min-height: 200px;
   border-radius: 8px; overflow: hidden; background: #000; flex-shrink: 0;
 }
-.radio-iframe-wrap iframe { width: 200px; height: 200px; border: 0; display: block; }
+.radio-iframe-wrap iframe, .radio-iframe-wrap #radioIframe { width: 200px; height: 200px; border: 0; display: block; }
+.radio-iframe-wrap .radio-player-mount { width: 200px; height: 200px; display: block; }
 
 /* 가운데: 배지 + 곡 정보 + 바로 아래 컨트롤 */
 .radio-body {
@@ -345,6 +346,13 @@ a { color: inherit; text-decoration: none; }
 .rp-btn:hover { background: rgba(255,255,255,0.22); }
 .rp-play { background: var(--accent); color: #0f172a; border-color: var(--accent); }
 .rp-close { background: rgba(239,68,68,0.25); border-color: #ef4444; }
+/* 재생 모드 4단계 순환 버튼 — 모드별 활성 색상 */
+.rp-btn.rp-mode { transition: background-color .15s ease, border-color .15s ease, filter .15s ease; }
+#radioShuffleBtn[data-mode="repeat_all"] { background: rgba(56,189,248,0.34); border-color: #38bdf8; }
+#radioShuffleBtn[data-mode="repeat_one"] { background: rgba(251,191,36,0.36); border-color: #fbbf24; }
+#radioShuffleBtn[data-mode="shuffle"] { background: rgba(167,139,250,0.44); border-color: #a78bfa; }
+#radioShuffleBtn[data-mode="once"] { background: rgba(248,113,113,0.36); border-color: #f87171; }
+#radioShuffleBtn.rp-mode:hover { filter: brightness(1.2); }
 #radioCollapseBtn { font-size: 11.5px; padding: 5px 8px; }
 
 .radio-mobile-tabs { display: none; }
