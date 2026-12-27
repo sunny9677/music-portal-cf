@@ -11,7 +11,7 @@
     <div class="header-inner">
       <a href="/" class="brand" data-link="/">
         <span class="brand-mark">M!</span>
-        <span class="brand-text">뮤직포털</span>
+        <span class="brand-text" id="brandSiteName">뮤직포털</span>
       </a>
 
       <nav class="main-nav" aria-label="주요 메뉴">
@@ -31,9 +31,21 @@
       </div>
 
       <div class="header-actions">
+        <button type="button" id="dongRadioBtn" class="dong-radio-btn" aria-label="동라디오 열기">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"></path>
+            <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"></path>
+            <circle cx="12" cy="12" r="2"></circle>
+            <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"></path>
+            <path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"></path>
+          </svg>
+          <span class="dr-dong">동</span><span class="dr-radio">라디오</span>
+          <span class="dr-live">LIVE</span>
+        </button>
+
         <button type="button" id="themeToggleBtn" class="icon-btn" title="다크/라이트 모드" aria-label="테마 전환">◐</button>
+        <a href="/write" data-link="/write" id="navWrite" class="btn-chip btn-write hidden" hidden>곡 등록</a>
         <a href="/my-music" data-link="/my-music" id="navMyMusic" class="btn-chip hidden" hidden>내 음악</a>
-        <a href="/write" data-link="/write" id="navWrite" class="btn-chip hidden" hidden>등록</a>
         <a href="/account" data-link="/account" id="navAccount" class="btn-chip hidden" hidden>내 계정</a>
         <a href="/admin" data-link="/admin" id="navAdmin" class="btn-chip btn-admin hidden" hidden>관리자</a>
         <a href="/login" data-link="/login" id="navLogin" class="btn-chip btn-primary">로그인</a>
@@ -46,6 +58,48 @@
     <div class="loading-box">뮤직포털을 불러오는 중...</div>
   </main>
 
+  <!-- Persistent Bottom Mini Player (OUTSIDE #appRoot so SPA routing never interrupts playback) -->
+  <section id="radioPlayerBar" class="radio-player-bar hidden" aria-label="동라디오 미니 플레이어" hidden>
+    <div class="radio-player-inner">
+      <div class="radio-media">
+        <div class="radio-iframe-wrap">
+          <iframe
+            id="radioIframe"
+            title="동라디오 플레이어"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowfullscreen
+            referrerpolicy="strict-origin-when-cross-origin"
+          ></iframe>
+        </div>
+        <div class="radio-now">
+          <div class="radio-badge-row"><span class="dr-dong">동</span><span class="dr-radio">라디오</span> <span class="dr-live">LIVE</span></div>
+          <div id="radioNowTitle" class="radio-now-title">재생할 곡을 선택하세요</div>
+          <div id="radioNowArtist" class="radio-now-artist">-</div>
+        </div>
+      </div>
+
+      <div class="radio-controls">
+        <button type="button" id="radioPrevBtn" class="rp-btn" title="이전 곡" aria-label="이전 곡">⏮</button>
+        <button type="button" id="radioPlayBtn" class="rp-btn rp-play" title="재생/일시정지" aria-label="재생/일시정지">⏸</button>
+        <button type="button" id="radioNextBtn" class="rp-btn" title="다음 곡" aria-label="다음 곡">⏭</button>
+        <button type="button" id="radioLikeBtn" class="rp-btn" title="좋아한 음악" aria-label="좋아한 음악">♡</button>
+        <button type="button" id="radioDrawerBtn" class="rp-btn" title="재생 목록" aria-label="재생 목록">목록</button>
+        <button type="button" id="radioCloseBtn" class="rp-btn rp-close" title="닫기" aria-label="닫기">✕</button>
+      </div>
+    </div>
+
+    <aside id="radioDrawer" class="radio-drawer hidden" hidden>
+      <div class="rd-head">
+        <div class="rd-tabs">
+          <button type="button" class="rd-tab active" data-qtab="chart_top">차트 TOP</button>
+          <button type="button" class="rd-tab" data-qtab="favorites">즐겨찾기</button>
+        </div>
+        <button type="button" id="radioDrawerClose" class="rp-btn">닫기</button>
+      </div>
+      <ul id="radioQueueList" class="rd-list"></ul>
+    </aside>
+  </section>
+
   <div id="toast" class="toast hidden" role="status" hidden></div>
 
   <footer class="site-footer">
@@ -57,7 +111,7 @@
         <a href="/contact" data-link="/contact">문의하기</a>
         <a href="/sitemap.xml" target="_blank" rel="noopener">사이트맵</a>
       </div>
-      <p class="footer-copy">뮤직포털 v2 · Cloudflare Workers + D1 · 본 사이트는 가사 전문을 무단 게재하지 않으며 공식 YouTube 임베드와 오리지널 곡 이야기를 제공합니다.</p>
+      <p class="footer-copy">뮤직포털 v3 · Cloudflare Workers + D1 · 본 사이트는 가사 전문을 무단 게재하지 않으며 공식 YouTube 임베드와 오리지널 곡 이야기를 제공합니다.</p>
     </div>
   </footer>
 
