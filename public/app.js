@@ -1048,14 +1048,71 @@ $('#globalSearchInput').addEventListener('input', (e) => {
   if (!q) { setVisible(box, false); return; }
   suggestTimer = setTimeout(async () => {
     const d = await api(`/api/search/suggest?q=${encodeURIComponent(q)}`);
-    box.innerHTML = [...(d.artists || []).map((a) => `<a class="suggest-item" href="/artist/${esc(a.artist_slug)}" data-link="/artist/${esc(a.artist_slug)}"><img src="${esc(a.image_url)}" alt="" /><div><strong>${esc(a.name_ko)}</strong></div></a>`), ...(d.songs || []).map((s) => `<a class="suggest-item" href="/song/${s.wr_id}" data-link="/song/${s.wr_id}"><img src="${ytThumb(s.wr_youtube_id)}" alt="" /><div><strong>${esc(s.wr_subject)}</strong></div></a>`)].join('') || '<div class="suggest-item">검색 결과 없음</div>';
+    box.innerHTML = [...(d.artists || []).map((a) => `<a class="suggest-item" href="/artist/${esc(a.artist_slug)}" data-link="/artist/${esc(a.artist_slug)}"><img src="${esc(a.image_url)}" alt="" loading="lazy" /><div><strong>${esc(a.name_ko)}</strong></div></a>`), ...(d.songs || []).map((s) => `<a class="suggest-item" href="/song/${s.wr_id}" data-link="/song/${s.wr_id}"><img src="${ytThumb(s.wr_youtube_id)}" alt="" loading="lazy" /><div><strong>${esc(s.wr_subject)}</strong></div></a>`)].join('') || '<div class="suggest-item">검색 결과 없음</div>';
     setVisible(box, true);
   }, 180);
 });
 $('#globalSearchForm').addEventListener('submit', (e) => { e.preventDefault(); const q = $('#globalSearchInput').value.trim(); setVisible($('#searchSuggest'), false); if (q) { navigate(`/search?q=${encodeURIComponent(q)}`); api('/api/search/log', { method: 'POST', body: JSON.stringify({ q }) }).catch(() => {}); } });
 
+// =====================================================================
+// 보기 모드 전환 (푸터: 📱 모바일 모드 / 💻 PC 모드 / 자동) — localStorage mp_view_mode
+//   pc     → <meta viewport> width=1280 + html[data-view-mode="pc"] (폰에서도 PC 2단 포털 그대로 축소)
+//   mobile → width=device-width + html[data-view-mode="mobile"]     (PC에서는 390px 모바일 미리보기)
+//   auto   → 반응형 그대로 (기본값)
+// =====================================================================
+
+const VIEW_MODE_KEY = 'mp_view_mode';
+function normalizeViewMode(v) { return (v === 'pc' || v === 'mobile') ? v : 'auto'; }
+function getSavedViewMode() { try { return normalizeViewMode(localStorage.getItem(VIEW_MODE_KEY)); } catch { return 'auto'; } }
+function isMobileViewportNow() { return typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 720px)').matches : window.innerWidth <= 720; }
+function effectiveViewMode(mode) { return mode === 'auto' ? (isMobileViewportNow() ? 'mobile' : 'pc') : mode; }
+function syncViewModeUi(mode) {
+  const eff = effectiveViewMode(mode);
+  document.querySelectorAll('#viewModeSwitch [data-view-mode]').forEach((btn) => {
+    const v = btn.dataset.viewMode;
+    if (v === 'auto') {
+      btn.classList.toggle('is-auto', mode === 'auto');
+      btn.setAttribute('aria-pressed', mode === 'auto' ? 'true' : 'false');
+    } else {
+      const on = (v === eff);
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  });
+}
+function applyViewMode(mode) {
+  const m = normalizeViewMode(mode);
+  document.documentElement.dataset.viewMode = m;
+  const meta = document.querySelector('meta[name="viewport"]');
+  if (meta) meta.setAttribute('content', m === 'pc' ? 'width=1280' : 'width=device-width, initial-scale=1.0');
+  syncViewModeUi(m);
+  try { syncRadioHeight(); } catch {}
+}
+function setViewMode(mode, notify = true) {
+  const m = normalizeViewMode(mode);
+  try { localStorage.setItem(VIEW_MODE_KEY, m); } catch {}
+  applyViewMode(m);
+  if (notify) {
+    if (m === 'pc') toast('💻 PC 모드 — PC 화면(1280px)으로 표시합니다.');
+    else if (m === 'mobile') toast('📱 모바일 모드 — 모바일 화면(390px)으로 표시합니다.');
+    else toast('화면 크기에 맞춰 자동으로 전환합니다.');
+  }
+  if (state.radio.drawerOpen && !isMobileRadioViewport()) { state.radio.drawerOpen = false; renderRadioDrawerState(); }
+}
+document.querySelectorAll('#viewModeSwitch [data-view-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => setViewMode(btn.dataset.viewMode));
+});
+if (typeof window.matchMedia === 'function') {
+  const vmmq = window.matchMedia('(max-width: 720px)');
+  const onViewportChange = () => { if (getSavedViewMode() === 'auto') syncViewModeUi('auto'); };
+  if (vmmq.addEventListener) vmmq.addEventListener('change', onViewportChange);
+  else if (vmmq.addListener) vmmq.addListener(onViewportChange);
+  window.addEventListener('resize', onViewportChange);
+}
+
 (async function init() {
   const savedTheme = localStorage.getItem('mp_theme'); if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+  applyViewMode(getSavedViewMode());
   try { const [me, st] = await Promise.all([api('/api/auth/me'), api('/api/settings')]); state.user = me.user; state.settings = st.settings || {}; if (state.settings.site_name) { const bn = $('#brandSiteName'); if (bn) bn.textContent = state.settings.site_name; } } catch { state.user = null; }
   applyRadioModeUi();
   updateNavAuth(); await renderRoute();
@@ -1115,14 +1172,27 @@ async function renderGenres() {
 
 // --- 컬렉션(테마)관 --------------------------------------------------------
 
-async function renderCollections() {
+async function renderCollections(params) {
+  const slug = params?.get('c') || '';
+  // 컬렉션 상세 — 컬렉션을 클릭하면 해당 분위기·목적 필터로 걸러진 전체 목록을 보여준다
+  if (slug) {
+    const data = await api(`/api/collections?slug=${encodeURIComponent(slug)}`);
+    const c = data.collection;
+    const items = c.items || [];
+    root().innerHTML = `<div class="panel">
+      <div class="panel-head"><h2>${esc(c.title)} <span class="pill">${c.cnt}곡</span></h2><a class="more-link" href="/collections" data-link="/collections">← 컬렉션 전체</a></div>
+      <p style="color:var(--muted); margin-top:0;">${esc(c.desc)}</p>
+      <div class="card-grid">${items.map(songCardHtml).join('') || '<p>조건에 맞는 곡이 없습니다.</p>'}</div>
+    </div>`;
+    return;
+  }
   const data = await api('/api/collections');
   const cols = data.collections || [];
   root().innerHTML = `<div class="panel">
-    <div class="panel-head"><h2>컬렉션 · 테마별 선곡</h2><a class="more-link" href="/discover?tab=tags" data-link="/discover?tab=tags">태그 전체 →</a></div>
-    <p style="color:var(--muted); margin-top:0;">분위기와 테마로 골라 듣는 추천 모음입니다.</p>
+    <div class="panel-head"><h2>컬렉션 · 분위기·상황·목적별 선곡</h2><a class="more-link" href="/discover?tab=tags" data-link="/discover?tab=tags">태그 전체 →</a></div>
+    <p style="color:var(--muted); margin-top:0;">장르·시대와 겹치지 않는 분위기·상황·목적별 추천 모음입니다.</p>
     ${cols.map((c) => `<section class="collection-block">
-      <div class="panel-head"><h3 style="margin:0; font-size:16px;">${esc(c.title)} <span class="pill">${c.cnt}곡</span></h3><span style="font-size:12.5px; color:var(--muted);">${esc(c.desc)}</span></div>
+      <div class="panel-head"><h3 style="margin:0; font-size:16px;"><a href="/collections?c=${encodeURIComponent(c.slug)}" data-link="/collections?c=${encodeURIComponent(c.slug)}">${esc(c.title)}</a> <span class="pill">${c.cnt}곡</span></h3><span style="font-size:12.5px; color:var(--muted);">${esc(c.desc)}</span><a class="more-link" href="/collections?c=${encodeURIComponent(c.slug)}" data-link="/collections?c=${encodeURIComponent(c.slug)}">전체 보기 →</a></div>
       <div class="card-grid">${c.top.map(songCardHtml).join('')}</div>
     </section>`).join('') || '<p>컬렉션이 없습니다.</p>'}
     <h3 style="margin-top:8px;">태그로 찾기</h3>
@@ -1470,7 +1540,7 @@ function renderSitemap() {
       ['/charts', '차트관', 'TOP 200 · 장르별 · 시대별 · 뮤직비디오 차트'],
       ['/genres', '장르관', '장르별 음악 탐색'],
       ['/eras', '시대관', '시대별 흐름과 연도별 스토리 아카이브'],
-      ['/collections', '컬렉션', '테마별 추천 선곡'],
+      ['/collections', '컬렉션', '분위기·상황·목적별 추천 선곡'],
       ['/artists', '아티스트관', 'ㄱ~ㅎ · A~Z 색인과 아티스트별 대표곡'],
       ['/discover', '발견', '추천 · 인기 급상승 · 태그 · 논스톱 모음'],
       ['/search', '통합 검색', '곡 · 아티스트 · 태그 검색'],
