@@ -78,39 +78,47 @@
         ></iframe>
       </div>
 
+      <!-- 가운데(PC): 배지·곡 정보 + 컨트롤 / 모바일: 곡 정보 + 컨트롤 + 목록 열기 탭 -->
       <div class="radio-body">
-        <div class="radio-top-row">
-          <div class="radio-now">
-            <div class="radio-badge-row"><span class="dr-dong">동</span><span class="dr-radio">라디오</span> <span class="dr-live">LIVE</span></div>
-            <div id="radioNowTitle" class="radio-now-title">재생할 곡을 선택하세요</div>
-            <div id="radioNowArtist" class="radio-now-artist">-</div>
-          </div>
-          <div class="radio-controls">
-            <button type="button" id="radioPrevBtn" class="rp-btn" title="이전 곡" aria-label="이전 곡">⏮</button>
-            <button type="button" id="radioPlayBtn" class="rp-btn rp-play" title="재생/일시정지" aria-label="재생/일시정지">⏸</button>
-            <button type="button" id="radioNextBtn" class="rp-btn" title="다음 곡" aria-label="다음 곡">⏭</button>
-            <button type="button" id="radioShuffleBtn" class="rp-btn" title="셔플" aria-label="셔플">🔀</button>
-            <button type="button" id="radioLikeBtn" class="rp-btn" title="좋아한 음악" aria-label="좋아한 음악">♡</button>
-            <button type="button" id="radioCollapseBtn" class="rp-btn" title="접기/펼치기" aria-label="접기/펼치기">접기</button>
-            <button type="button" id="radioCloseBtn" class="rp-btn rp-close" title="닫기" aria-label="닫기">✕</button>
-          </div>
+        <div class="radio-now">
+          <div class="radio-badge-row"><span class="dr-dong">동</span><span class="dr-radio">라디오</span> <span class="dr-live">LIVE</span></div>
+          <div id="radioNowTitle" class="radio-now-title">재생할 곡을 선택하세요</div>
+          <div id="radioNowArtist" class="radio-now-artist">-</div>
         </div>
+        <div class="radio-controls">
+          <button type="button" id="radioPrevBtn" class="rp-btn" title="이전 곡" aria-label="이전 곡">⏮</button>
+          <button type="button" id="radioPlayBtn" class="rp-btn rp-play" title="재생/일시정지" aria-label="재생/일시정지">⏸</button>
+          <button type="button" id="radioNextBtn" class="rp-btn" title="다음 곡" aria-label="다음 곡">⏭</button>
+          <button type="button" id="radioShuffleBtn" class="rp-btn" title="셔플" aria-label="셔플">🔀</button>
+          <button type="button" id="radioLikeBtn" class="rp-btn" title="좋아한 음악" aria-label="좋아한 음악">♡</button>
+          <button type="button" id="radioCollapseBtn" class="rp-btn" title="접기/펼치기" aria-label="접기/펼치기">접기</button>
+          <button type="button" id="radioCloseBtn" class="rp-btn rp-close" title="닫기" aria-label="닫기">✕</button>
+        </div>
+        <div class="radio-mobile-tabs" role="group" aria-label="동라디오 목록 열기">
+          <button type="button" class="rm-tab" data-mdrawer="chart_top" aria-expanded="false">📊차트</button>
+          <button type="button" class="rm-tab" data-mdrawer="latest" aria-expanded="false">🆕최신</button>
+          <button type="button" class="rm-tab" data-mdrawer="mixes" aria-expanded="false">🎧모음</button>
+          <button type="button" class="rm-tab" data-mdrawer="favorites" aria-expanded="false">♥즐겨찾기</button>
+        </div>
+      </div>
 
-        <div class="radio-queue-panel" id="radioQueuePanel">
-          <div class="rd-toolbar">
-            <div class="rd-tabs">
-              <button type="button" class="rd-tab active" data-qtab="chart_top">차트 TOP</button>
-              <button type="button" class="rd-tab" data-qtab="latest">최신곡</button>
-              <button type="button" class="rd-tab" data-qtab="mixes">모음(1h+)</button>
-              <button type="button" class="rd-tab" data-qtab="favorites">즐겨찾기</button>
-            </div>
-            <div class="rd-filters">
-              <select id="radioEraFilter" aria-label="시대 필터"><option value="전체">전체 시대</option></select>
-              <select id="radioGenreFilter" aria-label="장르 필터"><option value="전체">전체 장르</option></select>
-            </div>
+      <!-- 우측(PC): 탭 + 필터 + 풀 높이 목록 / 모바일: 버튼 누를 때만 위로 열리는 드로어 -->
+      <div class="radio-queue-panel" id="radioQueuePanel">
+        <div class="rd-toolbar">
+          <span id="radioDrawerTitle" class="rd-drawer-title">차트 TOP</span>
+          <div class="rd-tabs">
+            <button type="button" class="rd-tab active" data-qtab="chart_top">차트 TOP</button>
+            <button type="button" class="rd-tab" data-qtab="latest">최신곡</button>
+            <button type="button" class="rd-tab" data-qtab="mixes">모음(1h+)</button>
+            <button type="button" class="rd-tab" data-qtab="favorites">즐겨찾기</button>
           </div>
-          <ul id="radioQueueList" class="rd-list"></ul>
+          <div class="rd-filters">
+            <select id="radioEraFilter" aria-label="시대 필터"><option value="전체">전체 시대</option></select>
+            <select id="radioGenreFilter" aria-label="장르 필터"><option value="전체">전체 장르</option></select>
+          </div>
+          <button type="button" id="radioDrawerClose" class="rd-drawer-close" aria-label="목록 닫기" title="목록 닫기">✕</button>
         </div>
+        <ul id="radioQueueList" class="rd-list"></ul>
       </div>
     </div>
   </section>

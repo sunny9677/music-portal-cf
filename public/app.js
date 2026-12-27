@@ -37,6 +37,7 @@ const state = {
   radio: {
     open: false,
     collapsed: false,
+    drawerOpen: false,
     qTab: 'chart_top',
     era: '전체',
     genre: '전체',
@@ -113,8 +114,15 @@ function songCardHtml(p) {
 
 function syncRadioHeight() {
   const bar = $('#radioPlayerBar');
+  const panel = $('#radioQueuePanel');
   const h = (bar && !bar.hidden) ? bar.getBoundingClientRect().height : 0;
   document.documentElement.style.setProperty('--radio-h', `${Math.round(h)}px`);
+  const dh = (panel && state.radio.drawerOpen) ? panel.getBoundingClientRect().height : 0;
+  document.documentElement.style.setProperty('--radio-drawer-h', `${Math.round(dh)}px`);
+}
+
+function isMobileRadioViewport() {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 720px)').matches;
 }
 
 if (typeof ResizeObserver !== 'undefined') {
@@ -151,6 +159,7 @@ async function openDongRadio(trackToPlay = null) {
   const bar = $('#radioPlayerBar');
   bar.classList.remove('collapsed');
   state.radio.collapsed = false;
+  state.radio.drawerOpen = false;
   $('#radioCollapseBtn').textContent = '접기';
   setVisible(bar, true);
   state.radio.open = true;
@@ -190,16 +199,49 @@ function toggleRadioPlay() {
   }
 }
 
+const RADIO_TAB_LABELS = { chart_top: '차트 TOP', latest: '최신곡', mixes: '모음(1h+)', favorites: '즐겨찾기' };
+const RADIO_TAB_ICONS = { chart_top: '📊', latest: '🆕', mixes: '🎧', favorites: '♥' };
+
+function renderRadioDrawerState() {
+  const panel = $('#radioQueuePanel');
+  if (!panel) return;
+  const open = Boolean(state.radio.drawerOpen);
+  panel.classList.toggle('drawer-open', open);
+  $('#radioPlayerBar')?.classList.toggle('drawer-open', open);
+  document.querySelectorAll('.rd-tab').forEach((t) => t.classList.toggle('active', t.dataset.qtab === state.radio.qTab));
+  document.querySelectorAll('.rm-tab').forEach((b) => {
+    const active = open && b.dataset.mdrawer === state.radio.qTab;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-expanded', String(active));
+  });
+  const title = $('#radioDrawerTitle');
+  if (title) {
+    const n = (state.radio.queues[state.radio.qTab] || []).length;
+    title.textContent = `${RADIO_TAB_ICONS[state.radio.qTab] || ''} ${RADIO_TAB_LABELS[state.radio.qTab] || ''} · ${n}곡`;
+  }
+  syncRadioHeight();
+}
+
 function renderRadioQueue() {
   const list = state.radio.queues[state.radio.qTab] || [];
   const ul = $('#radioQueueList');
-  document.querySelectorAll('.rd-tab').forEach((t) => t.classList.toggle('active', t.dataset.qtab === state.radio.qTab));
   if (!list.length) {
-    ul.innerHTML = `<li class="rd-item">${state.radio.qTab === 'favorites' ? '로그인 후 즐겨찾기를 담아보세요.' : '표시할 곡이 없습니다.'}</li>`;
+    ul.innerHTML = `<li class="rd-item rd-empty">${state.radio.qTab === 'favorites' ? '로그인 후 즐겨찾기를 담아보세요.' : '표시할 곡이 없습니다.'}</li>`;
+    renderRadioDrawerState();
     return;
   }
-  ul.innerHTML = list.map((t, i) => `<li class="rd-item ${state.radio.current?.wr_id === t.wr_id ? 'active' : ''}" data-qidx="${i}">${i + 1}. ${esc(t.wr_subject)}</li>`).join('');
-  ul.querySelectorAll('[data-qidx]').forEach((li) => li.addEventListener('click', () => playRadioTrack(Number(li.dataset.qidx), state.radio.qTab)));
+  ul.innerHTML = list.map((t, i) => {
+    const meta = [t.wr_artist || '-', t.content_type === 'mix' && t.duration_min ? `${t.duration_min}분` : ''].filter(Boolean).join(' · ');
+    return `<li class="rd-item ${state.radio.current?.wr_id === t.wr_id ? 'active' : ''}" data-qidx="${i}">` +
+      `<span class="rd-num">${i + 1}</span>` +
+      `<span class="rd-text"><span class="rd-title">${esc(t.wr_subject)}</span><span class="rd-artist">${esc(meta)}</span></span>` +
+      `</li>`;
+  }).join('');
+  ul.querySelectorAll('[data-qidx]').forEach((li) => li.addEventListener('click', () => {
+    playRadioTrack(Number(li.dataset.qidx), state.radio.qTab);
+    if (state.radio.drawerOpen) { state.radio.drawerOpen = false; renderRadioDrawerState(); }
+  }));
+  renderRadioDrawerState();
 }
 
 // =====================================================================
@@ -573,13 +615,33 @@ $('#radioCollapseBtn').addEventListener('click', () => {
   const bar = $('#radioPlayerBar');
   state.radio.collapsed = !state.radio.collapsed;
   bar.classList.toggle('collapsed', state.radio.collapsed);
+  state.radio.drawerOpen = false;
   $('#radioCollapseBtn').textContent = state.radio.collapsed ? '펼치기' : '접기';
   // Cleanly stop playback when collapsed so YouTube iframe is never hidden while playing
   if (state.radio.collapsed) { state.radio.playing = false; $('#radioIframe').src = ''; $('#radioPlayBtn').textContent = '▶'; }
+  renderRadioDrawerState();
   syncRadioHeight();
 });
-$('#radioCloseBtn').addEventListener('click', () => { state.radio.open = false; state.radio.playing = false; $('#radioIframe').src = ''; setVisible($('#radioPlayerBar'), false); syncRadioHeight(); });
+$('#radioCloseBtn').addEventListener('click', () => { state.radio.open = false; state.radio.playing = false; state.radio.drawerOpen = false; $('#radioIframe').src = ''; setVisible($('#radioPlayerBar'), false); renderRadioDrawerState(); syncRadioHeight(); });
 document.querySelectorAll('.rd-tab').forEach((btn) => btn.addEventListener('click', () => { state.radio.qTab = btn.dataset.qtab; renderRadioQueue(); }));
+// Mobile drawer tabs (📊차트 · 🆕최신 · 🎧모음 · ♥즐겨찾기): 같은 버튼 다시 누르면 닫힘
+document.querySelectorAll('.rm-tab').forEach((btn) => btn.addEventListener('click', () => {
+  const tab = btn.dataset.mdrawer;
+  if (state.radio.drawerOpen && state.radio.qTab === tab) {
+    state.radio.drawerOpen = false;
+  } else {
+    state.radio.qTab = tab;
+    state.radio.drawerOpen = true;
+  }
+  renderRadioQueue();
+}));
+$('#radioDrawerClose').addEventListener('click', () => { state.radio.drawerOpen = false; renderRadioQueue(); });
+window.addEventListener('resize', () => {
+  if (state.radio.drawerOpen && !isMobileRadioViewport()) { state.radio.drawerOpen = false; renderRadioDrawerState(); }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.radio.drawerOpen) { state.radio.drawerOpen = false; renderRadioDrawerState(); }
+});
 $('#radioEraFilter').addEventListener('change', (e) => { state.radio.era = e.target.value; loadRadioQueue(); });
 $('#radioGenreFilter').addEventListener('change', (e) => { state.radio.genre = e.target.value; loadRadioQueue(); });
 
