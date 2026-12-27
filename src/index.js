@@ -92,7 +92,8 @@ async function handleApi(request, env, url, pathname, method) {
   // --- Home & Public Hubs ---
   if (pathname === '/api/home' && method === 'GET') return handleHome(env);
   if (pathname === '/api/settings' && method === 'GET') return handlePublicSettings(env);
-  if (pathname === '/api/radio/queue' && method === 'GET') return handleRadioQueue(request, env);
+  if (pathname === '/api/radio/queue' && method === 'GET') return handleRadioQueue(request, env, url);
+  if (pathname === '/api/agent/ingest' && method === 'POST') return handleAgentIngest(request, env);
   if (pathname === '/api/boards' && method === 'GET') return handleBoards(env);
   if (pathname === '/api/charts' && method === 'GET') return handleCharts(url, env);
   if (pathname === '/api/discovery' && method === 'GET') return handleDiscovery(url, env);
@@ -113,6 +114,9 @@ async function handleApi(request, env, url, pathname, method) {
 
   const postCommentMatch = pathname.match(/^\/api\/posts\/(\d+)\/comments$/);
   if (postCommentMatch && method === 'POST') return handleCreateComment(request, env, Number(postCommentMatch[1]));
+
+  const postStatusMatch = pathname.match(/^\/api\/posts\/(\d+)\/status$/);
+  if (postStatusMatch && method === 'PATCH') return handleAdminUpdatePostStatus(request, env, Number(postStatusMatch[1]));
 
   const postIdMatch = pathname.match(/^\/api\/posts\/(\d+)$/);
   if (postIdMatch) {
@@ -230,7 +234,7 @@ async function handleSitemapXml(url, env) {
   const staticPaths = ['/', '/charts', '/artists', '/eras', '/discover', '/board/news', '/board/new-releases', '/board/history', '/board/guide', '/board/community', '/about', '/privacy', '/terms', '/contact'];
 
   const [{ results: posts }, { results: artists }] = await Promise.all([
-    env.DB.prepare("SELECT wr_id, bo_table, created_at FROM posts WHERE status = 'active' ORDER BY wr_id DESC LIMIT 500").all(),
+    env.DB.prepare("SELECT wr_id, bo_table, created_at FROM posts WHERE status = 'active' AND wr_status = 'published' ORDER BY wr_id DESC LIMIT 500").all(),
     env.DB.prepare('SELECT artist_slug FROM artists ORDER BY popularity DESC LIMIT 200').all(),
   ]);
 
@@ -695,19 +699,19 @@ async function handleChangePassword(request, env) {
 
 const SONG_COLS = `p.wr_id, p.bo_table, p.ca_name, p.wr_subject, p.wr_artist, p.artist_slug,
   p.country, p.continent, p.sub_genre, p.release_year, p.era_decade, p.tags,
-  p.wr_youtube_id, p.wr_content, p.story_text, p.wr_hit, p.like_count, p.play_count, p.is_mv, p.status, p.created_at,
+  p.content_type, p.duration_min, p.wr_status, p.wr_lang, p.title_en, p.title_ko, p.artist_en, p.wr_youtube_id, p.wr_content, p.story_text, p.wr_hit, p.like_count, p.play_count, p.is_mv, p.status, p.created_at,
   (SELECT COUNT(*) FROM comments c WHERE c.wr_id = p.wr_id) AS comment_count`;
 
 async function handleHome(env) {
   const [heroRes, artistsRes, popularRes, retroRes, danceRes, globalRes, top10Res, latestRes, recentCommentsRes] = await Promise.all([
-    env.DB.prepare(`SELECT ${SONG_COLS}, p.story_text FROM posts p WHERE p.bo_table='music' AND p.status='active' ORDER BY p.wr_hit DESC LIMIT 1`).first(),
+    env.DB.prepare(`SELECT ${SONG_COLS}, p.story_text FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.wr_hit DESC LIMIT 1`).first(),
     env.DB.prepare('SELECT * FROM artists ORDER BY popularity DESC LIMIT 12').all(),
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' ORDER BY p.wr_hit DESC LIMIT 10`).all(),
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.era_decade IN ('1970s','1980s','1990s') ORDER BY p.wr_hit DESC LIMIT 10`).all(),
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.ca_name IN ('댄스스포츠','왈츠','룸바','지터벅') ORDER BY p.wr_hit DESC LIMIT 10`).all(),
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.country != 'KR' ORDER BY p.wr_hit DESC LIMIT 10`).all(),
-    env.DB.prepare(`SELECT wr_id, wr_subject, wr_artist, wr_hit, wr_youtube_id FROM posts WHERE bo_table='music' AND status='active' ORDER BY wr_hit DESC LIMIT 10`).all(),
-    env.DB.prepare(`SELECT wr_id, wr_subject, wr_artist, ca_name, created_at FROM posts WHERE bo_table='music' AND status='active' ORDER BY wr_id DESC LIMIT 8`).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.wr_hit DESC LIMIT 10`).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.era_decade IN ('1970s','1980s','1990s') ORDER BY p.wr_hit DESC LIMIT 10`).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.ca_name IN ('댄스스포츠','왈츠','룸바','지터벅') ORDER BY p.wr_hit DESC LIMIT 10`).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.country != 'KR' ORDER BY p.wr_hit DESC LIMIT 10`).all(),
+    env.DB.prepare(`SELECT wr_id, wr_subject, wr_artist, wr_hit, wr_youtube_id FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' ORDER BY wr_hit DESC LIMIT 10`).all(),
+    env.DB.prepare(`SELECT wr_id, wr_subject, wr_artist, ca_name, created_at FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' ORDER BY wr_id DESC LIMIT 8`).all(),
     env.DB.prepare(`SELECT c.co_id, c.wr_id, c.co_content, c.created_at, m.mb_nick, p.wr_subject FROM comments c LEFT JOIN members m ON c.mb_id=m.mb_id JOIN posts p ON c.wr_id=p.wr_id ORDER BY c.co_id DESC LIMIT 8`).all(),
   ]);
 
@@ -720,6 +724,7 @@ async function handleHome(env) {
       dance: danceRes.results || [],
       global: globalRes.results || [],
     },
+    mixes: (await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.content_type='mix' ORDER BY p.wr_hit DESC LIMIT 5`).all()).results || [],
     ranking: {
       top10: top10Res.results || [],
       latest: latestRes.results || [],
@@ -729,7 +734,7 @@ async function handleHome(env) {
 }
 
 async function handleBoards(env) {
-  const { results } = await env.DB.prepare('SELECT bo_table, bo_subject, bo_categories, bo_read_level, bo_write_level, bo_skin, bo_desc FROM boards').all();
+  const { results } = await env.DB.prepare('SELECT bo_table, bo_subject, bo_categories, bo_read_level, bo_write_level, bo_skin, bo_use_approval, bo_desc FROM boards').all();
   return json({
     boards: (results || []).map((b) => ({ ...b, categories: b.bo_categories ? b.bo_categories.split('|').filter(Boolean) : [] })),
   });
@@ -740,17 +745,17 @@ async function handleCharts(url, env) {
   const filter = (url.searchParams.get('filter') || '').trim();
   let rows;
   if (tab === 'genre' && filter) {
-    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.ca_name=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all();
+    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.ca_name=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all();
   } else if (tab === 'era' && filter) {
-    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.era_decade=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all();
+    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.era_decade=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all();
   } else if (tab === 'mv') {
-    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.is_mv=1 AND p.wr_youtube_id IS NOT NULL ORDER BY (p.wr_hit + p.like_count * 3) DESC LIMIT 200`).all();
+    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.is_mv=1 AND p.wr_youtube_id IS NOT NULL ORDER BY (p.wr_hit + p.like_count * 3) DESC LIMIT 200`).all();
   } else {
-    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' ORDER BY (p.wr_hit + p.like_count * 2 + p.play_count) DESC LIMIT 200`).all();
+    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY (p.wr_hit + p.like_count * 2 + p.play_count) DESC LIMIT 200`).all();
   }
   const [{ results: genres }, { results: eras }] = await Promise.all([
-    env.DB.prepare("SELECT ca_name, COUNT(*) AS cnt FROM posts WHERE bo_table='music' AND status='active' GROUP BY ca_name ORDER BY cnt DESC").all(),
-    env.DB.prepare("SELECT era_decade, COUNT(*) AS cnt FROM posts WHERE bo_table='music' AND status='active' AND era_decade != '' GROUP BY era_decade ORDER BY era_decade DESC").all(),
+    env.DB.prepare("SELECT ca_name, COUNT(*) AS cnt FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' GROUP BY ca_name ORDER BY cnt DESC").all(),
+    env.DB.prepare("SELECT era_decade, COUNT(*) AS cnt FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND era_decade != '' GROUP BY era_decade ORDER BY era_decade DESC").all(),
   ]);
   return json({ tab, filter, items: rows.results || [], genres: genres || [], eras: eras || [] });
 }
@@ -760,17 +765,17 @@ async function handleDiscovery(url, env) {
   const tag = (url.searchParams.get('tag') || '').trim();
   let items = [];
   if (tab === 'trending') {
-    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' ORDER BY (p.like_count * 5 + p.wr_hit) DESC LIMIT 24`).all();
+    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY (p.like_count * 5 + p.wr_hit) DESC LIMIT 24`).all();
     items = r.results || [];
   } else if (tab === 'tags' && tag) {
-    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.tags LIKE ? ORDER BY p.wr_hit DESC LIMIT 24`).bind(`%${tag}%`).all();
+    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.tags LIKE ? ORDER BY p.wr_hit DESC LIMIT 24`).bind(`%${tag}%`).all();
     items = r.results || [];
   } else {
-    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' ORDER BY p.like_count DESC, p.wr_id DESC LIMIT 24`).all();
+    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.like_count DESC, p.wr_id DESC LIMIT 24`).all();
     items = r.results || [];
   }
 
-  const { results: tagRows } = await env.DB.prepare("SELECT tags FROM posts WHERE bo_table='music' AND status='active' AND tags != ''").all();
+  const { results: tagRows } = await env.DB.prepare("SELECT tags FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND tags != ''").all();
   const tagMap = new Map();
   for (const r of tagRows || []) {
     for (const t of String(r.tags).split(',').map((x) => x.trim()).filter(Boolean)) {
@@ -778,7 +783,8 @@ async function handleDiscovery(url, env) {
     }
   }
   const tags = Array.from(tagMap.entries()).map(([name, cnt]) => ({ name, cnt })).sort((a, b) => b.cnt - a.cnt).slice(0, 24);
-  return json({ tab, tag, items, tags });
+  const { results: mixes } = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.content_type='mix' ORDER BY p.wr_hit DESC LIMIT 12`).all();
+  return json({ tab, tag, items, tags, mixes: mixes || [] });
 }
 
 async function handleEras(env) {
@@ -788,7 +794,7 @@ async function handleEras(env) {
        FROM era_stories e LEFT JOIN posts p ON e.featured_wr_id = p.wr_id
        ORDER BY e.year DESC`
     ).all(),
-    env.DB.prepare("SELECT era_decade, COUNT(*) AS cnt FROM posts WHERE bo_table='music' AND status='active' AND era_decade != '' GROUP BY era_decade ORDER BY era_decade DESC").all(),
+    env.DB.prepare("SELECT era_decade, COUNT(*) AS cnt FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND era_decade != '' GROUP BY era_decade ORDER BY era_decade DESC").all(),
   ]);
   return json({ stories: stories || [], decades: decades || [] });
 }
@@ -799,7 +805,7 @@ async function handleSearchSuggest(url, env) {
   const like = `%${q}%`;
   const [{ results: artists }, { results: songs }] = await Promise.all([
     env.DB.prepare('SELECT artist_slug, name_ko, name_en, image_url FROM artists WHERE name_ko LIKE ? OR name_en LIKE ? OR name_local LIKE ? ORDER BY popularity DESC LIMIT 5').bind(like, like, like).all(),
-    env.DB.prepare("SELECT wr_id, wr_subject, wr_artist, wr_youtube_id FROM posts WHERE bo_table='music' AND status='active' AND (wr_subject LIKE ? OR wr_artist LIKE ? OR tags LIKE ?) ORDER BY wr_hit DESC LIMIT 6").bind(like, like, like).all(),
+    env.DB.prepare("SELECT wr_id, wr_subject, wr_artist, wr_youtube_id FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND (wr_subject LIKE ? OR wr_artist LIKE ? OR tags LIKE ?) ORDER BY wr_hit DESC LIMIT 6").bind(like, like, like).all(),
   ]);
   return json({ artists: artists || [], songs: songs || [] });
 }
@@ -822,7 +828,7 @@ async function handleGetArtist(env, slug) {
   const artist = await env.DB.prepare('SELECT * FROM artists WHERE artist_slug = ?').bind(slug).first();
   if (!artist) return json({ error: '아티스트를 찾을 수 없습니다.' }, 404);
   const { results: songs } = await env.DB
-    .prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.artist_slug = ? AND p.status='active' ORDER BY p.release_year DESC, p.wr_hit DESC`)
+    .prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.artist_slug = ? AND p.status='active' AND p.wr_status='published' ORDER BY p.release_year DESC, p.wr_hit DESC`)
     .bind(slug)
     .all();
   return json({ artist, songs: songs || [] });
@@ -843,7 +849,7 @@ async function handleListPosts(url, env) {
   const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 20)));
   const offset = (page - 1) * limit;
 
-  const conds = ['p.bo_table = ?', "p.status != 'hidden'"];
+  const conds = ['p.bo_table = ?', "p.status != 'hidden'", "p.wr_status = 'published'"];
   const params = [boTable];
   if (category && category !== '전체') { conds.push('p.ca_name = ?'); params.push(category); }
   if (country && country !== '전체') { conds.push('p.country = ?'); params.push(country); }
@@ -897,9 +903,16 @@ async function handleCreatePost(request, env) {
   if (!body) return json({ error: '잘못된 요청 형식입니다.' }, 400);
 
   const bo_table = String(body.bo_table || 'music').trim();
-  const board = await env.DB.prepare('SELECT bo_write_level FROM boards WHERE bo_table = ?').bind(bo_table).first();
+  const board = await env.DB.prepare('SELECT bo_write_level, bo_use_approval FROM boards WHERE bo_table = ?').bind(bo_table).first();
   if (!board) return json({ error: '존재하지 않는 게시판입니다.' }, 400);
   if (auth.user.mb_level < board.bo_write_level) return json({ error: '이 게시판에 글을 작성할 권한이 없습니다.' }, 403);
+  const wr_status = (auth.user.mb_level >= 10 || Number(board.bo_use_approval) === 0) ? 'published' : 'pending';
+  const content_type = body.content_type === 'mix' ? 'mix' : 'song';
+  const duration_min = body.duration_min ? Number(body.duration_min) : null;
+  const wr_lang = String(body.wr_lang || 'ko').slice(0, 5);
+  const title_en = body.title_en ? String(body.title_en).trim() : null;
+  const title_ko = body.title_ko ? String(body.title_ko).trim() : null;
+  const artist_en = body.artist_en ? String(body.artist_en).trim() : null;
 
   const ca_name = String(body.ca_name || '').trim();
   const wr_subject = String(body.wr_subject || '').trim();
@@ -921,14 +934,14 @@ async function handleCreatePost(request, env) {
 
   const res = await env.DB
     .prepare(
-      `INSERT INTO posts (bo_table, ca_name, wr_subject, wr_artist, country, release_year, era_decade, tags, wr_youtube_id, wr_youtube_url, wr_content, story_text, listening_points, mb_id, is_mv)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO posts (bo_table, ca_name, content_type, duration_min, wr_status, wr_lang, title_en, title_ko, artist_en, wr_subject, wr_artist, country, release_year, era_decade, tags, wr_youtube_id, wr_youtube_url, wr_content, story_text, listening_points, mb_id, is_mv)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .bind(bo_table, ca_name || (bo_table === 'music' ? MUSIC_CATEGORIES[0] : '일반'), wr_subject, wr_artist, country, release_year, era_decade, tags, yt.id, yt.url, wr_content, story_text, listening_points, auth.user.mb_id, yt.id ? 1 : 0)
+    .bind(bo_table, ca_name || (bo_table === 'music' ? MUSIC_CATEGORIES[0] : '일반'), content_type, duration_min, wr_status, wr_lang, title_en, title_ko, artist_en, wr_subject, wr_artist, country, release_year, era_decade, tags, yt.id, yt.url, wr_content, story_text, listening_points, auth.user.mb_id, yt.id ? 1 : 0)
     .run();
 
   await addPoints(env, auth.user.mb_id, POINT_POST_WRITE, `콘텐츠 등록: ${wr_subject.slice(0, 40)}`);
-  return json({ wr_id: res.meta.last_row_id, ok: true }, 201);
+  return json({ wr_id: res.meta.last_row_id, wr_status, ok: true }, 201);
 }
 
 async function handleUpdatePost(request, env, wrId) {
@@ -1024,10 +1037,10 @@ async function handleMyMusic(request, env) {
   let recItems = [];
   if (favGenres.length) {
     const ph = favGenres.map(() => '?').join(',');
-    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.ca_name IN (${ph}) ORDER BY p.wr_hit DESC LIMIT 12`).bind(...favGenres).all();
+    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.ca_name IN (${ph}) ORDER BY p.wr_hit DESC LIMIT 12`).bind(...favGenres).all();
     recItems = r.results || [];
   } else {
-    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' ORDER BY p.like_count DESC LIMIT 12`).all();
+    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.like_count DESC LIMIT 12`).all();
     recItems = r.results || [];
   }
 
@@ -1150,19 +1163,22 @@ async function handleAdminImport(request, env) {
   const rows = format === 'csv' ? parseCsvSafe(body?.data) : (Array.isArray(body?.items) ? body.items : []);
   if (!rows.length) return json({ error: '가져올 데이터가 없습니다.' }, 400);
 
+  const boTable = String(body?.bo_table || 'music').trim();
   let inserted = 0;
+  let skipped = 0;
   for (const r of rows.slice(0, 100)) {
     const subject = String(r.wr_subject || r.title || '').trim();
-    if (!subject) continue;
+    if (!subject) { skipped++; continue; }
     const yt = extractYouTubeId(r.wr_youtube_id || r.wr_youtube_url || r.youtube || '');
-    if (!yt.valid) continue;
+    if (!yt.valid) { skipped++; continue; }
     const year = r.release_year ? Number(r.release_year) : null;
     await env.DB
       .prepare(
         `INSERT INTO posts (bo_table, ca_name, wr_subject, wr_artist, country, release_year, era_decade, tags, wr_youtube_id, wr_youtube_url, wr_content, story_text, listening_points, mb_id, is_mv)
-         VALUES ('music', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
+        boTable,
         String(r.ca_name || '곡 이야기·감상 포인트'),
         subject,
         String(r.wr_artist || r.artist || ''),
@@ -1181,7 +1197,7 @@ async function handleAdminImport(request, env) {
       .run();
     inserted++;
   }
-  return json({ ok: true, inserted });
+  return json({ ok: true, inserted, skipped });
 }
 
 async function handleAdminCheckYouTube(request, env) {
@@ -1207,10 +1223,14 @@ async function handleAdminUpdatePostStatus(request, env, wrId) {
   const auth = await getCurrentUser(request, env);
   if (!auth || auth.user.mb_level < 10) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   const body = await readJsonBody(request);
-  const status = String(body?.status || 'active');
-  if (!['active', 'broken', 'hidden'].includes(status)) return json({ error: '유효하지 않은 상태입니다.' }, 400);
-  await env.DB.prepare("UPDATE posts SET status=?, last_checked_at=datetime('now') WHERE wr_id=?").bind(status, wrId).run();
-  return json({ ok: true, wr_id: wrId, status });
+  const existing = await env.DB.prepare('SELECT status, wr_status FROM posts WHERE wr_id=?').bind(wrId).first();
+  if (!existing) return json({ error: '게시글을 찾을 수 없습니다.' }, 404);
+  const nextStatus = body?.status !== undefined ? String(body.status) : existing.status;
+  const nextWrStatus = body?.wr_status !== undefined ? String(body.wr_status) : existing.wr_status;
+  if (!['active', 'broken', 'hidden'].includes(nextStatus)) return json({ error: '유효하지 않은 영상 상태입니다.' }, 400);
+  if (!['published', 'pending', 'rejected', 'hidden'].includes(nextWrStatus)) return json({ error: '유효하지 않은 승인 상태입니다.' }, 400);
+  await env.DB.prepare("UPDATE posts SET status=?, wr_status=?, last_checked_at=datetime('now') WHERE wr_id=?").bind(nextStatus, nextWrStatus, wrId).run();
+  return json({ ok: true, wr_id: wrId, status: nextStatus, wr_status: nextWrStatus });
 }
 
 
@@ -1241,20 +1261,40 @@ async function handlePublicSettings(env) {
   return json({ settings: s });
 }
 
-async function handleRadioQueue(request, env) {
-  const chartRes = await env.DB
-    .prepare("SELECT wr_id, wr_subject, wr_artist, ca_name, wr_youtube_id, wr_hit FROM posts WHERE bo_table='music' AND status='active' AND wr_youtube_id IS NOT NULL ORDER BY (wr_hit + like_count * 2) DESC LIMIT 25")
-    .all();
+async function handleRadioQueue(request, env, url) {
+  const era = (url?.searchParams?.get('era') || '').trim();
+  const genre = (url?.searchParams?.get('genre') || '').trim();
+  const filterConds = ["bo_table='music'", "status='active'", "wr_status='published'", "wr_youtube_id IS NOT NULL"];
+  const params = [];
+  if (era && era !== '전체') { filterConds.push('era_decade = ?'); params.push(era); }
+  if (genre && genre !== '전체') { filterConds.push('ca_name = ?'); params.push(genre); }
+  const where = filterConds.join(' AND ');
+
+  const [chartRes, latestRes, mixRes, genresRes, erasRes] = await Promise.all([
+    env.DB.prepare(`SELECT wr_id, wr_subject, wr_artist, ca_name, era_decade, content_type, duration_min, wr_youtube_id, wr_hit FROM posts WHERE ${where} AND content_type='song' ORDER BY (wr_hit + like_count * 2) DESC LIMIT 30`).bind(...params).all(),
+    env.DB.prepare(`SELECT wr_id, wr_subject, wr_artist, ca_name, era_decade, content_type, duration_min, wr_youtube_id, wr_hit FROM posts WHERE ${where} AND content_type='song' ORDER BY wr_id DESC LIMIT 30`).bind(...params).all(),
+    env.DB.prepare("SELECT wr_id, wr_subject, wr_artist, ca_name, era_decade, content_type, duration_min, wr_youtube_id, wr_hit FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND content_type='mix' AND wr_youtube_id IS NOT NULL ORDER BY wr_hit DESC LIMIT 20").all(),
+    env.DB.prepare("SELECT DISTINCT ca_name FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' ORDER BY ca_name ASC").all(),
+    env.DB.prepare("SELECT DISTINCT era_decade FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND era_decade != '' ORDER BY era_decade DESC").all(),
+  ]);
+
   let favorites = [];
   const auth = await getCurrentUser(request, env);
   if (auth) {
     const favRes = await env.DB
-      .prepare("SELECT p.wr_id, p.wr_subject, p.wr_artist, p.ca_name, p.wr_youtube_id, p.wr_hit FROM favorites f JOIN posts p ON f.wr_id=p.wr_id WHERE f.mb_id=? AND p.wr_youtube_id IS NOT NULL ORDER BY f.created_at DESC LIMIT 30")
+      .prepare("SELECT p.wr_id, p.wr_subject, p.wr_artist, p.ca_name, p.era_decade, p.content_type, p.duration_min, p.wr_youtube_id, p.wr_hit FROM favorites f JOIN posts p ON f.wr_id=p.wr_id WHERE f.mb_id=? AND p.wr_status='published' AND p.wr_youtube_id IS NOT NULL ORDER BY f.created_at DESC LIMIT 30")
       .bind(auth.user.mb_id)
       .all();
     favorites = favRes.results || [];
   }
-  return json({ chart_top: chartRes.results || [], favorites });
+  return json({
+    chart_top: chartRes.results || [],
+    latest: latestRes.results || [],
+    mixes: mixRes.results || [],
+    favorites,
+    genres: (genresRes.results || []).map((g) => g.ca_name),
+    eras: (erasRes.results || []).map((e) => e.era_decade),
+  });
 }
 
 async function requireAdmin(request, env) {
@@ -1322,8 +1362,8 @@ async function handleAdminCreateBoard(request, env) {
   if (!bo_subject) return json({ error: '게시판 제목을 입력하세요.' }, 400);
   if (!VALID_SKINS.includes(bo_skin)) return json({ error: '유효하지 않은 스킨입니다.' }, 400);
   await env.DB
-    .prepare('INSERT INTO boards (bo_table, bo_subject, bo_categories, bo_read_level, bo_write_level, bo_skin, bo_desc) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(bo_table, bo_subject, String(b.bo_categories || '일반'), Number(b.bo_read_level || 1), Number(b.bo_write_level || 10), bo_skin, String(b.bo_desc || ''))
+    .prepare('INSERT INTO boards (bo_table, bo_subject, bo_categories, bo_read_level, bo_write_level, bo_skin, bo_use_approval, bo_desc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(bo_table, bo_subject, String(b.bo_categories || '일반'), Number(b.bo_read_level || 1), Number(b.bo_write_level || 10), bo_skin, b.bo_use_approval ? 1 : 0, String(b.bo_desc || ''))
     .run();
   return json({ ok: true, bo_table }, 201);
 }
@@ -1336,13 +1376,14 @@ async function handleAdminUpdateBoard(request, env, boTable) {
   const nextSkin = b?.bo_skin !== undefined ? String(b.bo_skin) : existing.bo_skin;
   if (!VALID_SKINS.includes(nextSkin)) return json({ error: '유효하지 않은 스킨입니다.' }, 400);
   await env.DB
-    .prepare('UPDATE boards SET bo_subject=?, bo_categories=?, bo_read_level=?, bo_write_level=?, bo_skin=?, bo_desc=? WHERE bo_table=?')
+    .prepare('UPDATE boards SET bo_subject=?, bo_categories=?, bo_read_level=?, bo_write_level=?, bo_skin=?, bo_use_approval=?, bo_desc=? WHERE bo_table=?')
     .bind(
       b?.bo_subject !== undefined ? String(b.bo_subject).trim() : existing.bo_subject,
       b?.bo_categories !== undefined ? String(b.bo_categories).trim() : existing.bo_categories,
       b?.bo_read_level !== undefined ? Number(b.bo_read_level) : existing.bo_read_level,
       b?.bo_write_level !== undefined ? Number(b.bo_write_level) : existing.bo_write_level,
       nextSkin,
+      b?.bo_use_approval !== undefined ? (Number(b.bo_use_approval) ? 1 : 0) : existing.bo_use_approval,
       b?.bo_desc !== undefined ? String(b.bo_desc).trim() : existing.bo_desc,
       boTable
     )
@@ -1360,14 +1401,17 @@ async function handleAdminDeleteBoard(request, env, boTable) {
 async function handleAdminListPosts(request, env, url) {
   if (!(await requireAdmin(request, env))) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   const boTable = (url.searchParams.get('bo_table') || '').trim();
-  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 40)));
-  let stmt;
-  if (boTable) {
-    stmt = env.DB.prepare('SELECT wr_id, bo_table, ca_name, wr_subject, wr_artist, wr_youtube_id, wr_hit, status, created_at FROM posts WHERE bo_table=? ORDER BY wr_id DESC LIMIT ?').bind(boTable, limit);
-  } else {
-    stmt = env.DB.prepare('SELECT wr_id, bo_table, ca_name, wr_subject, wr_artist, wr_youtube_id, wr_hit, status, created_at FROM posts ORDER BY wr_id DESC LIMIT ?').bind(limit);
-  }
-  const { results } = await stmt.all();
+  const wrStatus = (url.searchParams.get('wr_status') || '').trim();
+  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 60)));
+  const conds = [];
+  const params = [];
+  if (boTable) { conds.push('bo_table=?'); params.push(boTable); }
+  if (wrStatus) { conds.push('wr_status=?'); params.push(wrStatus); }
+  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+  const { results } = await env.DB
+    .prepare(`SELECT wr_id, bo_table, ca_name, content_type, wr_subject, wr_artist, wr_youtube_id, wr_hit, status, wr_status, created_at FROM posts ${where} ORDER BY wr_id DESC LIMIT ?`)
+    .bind(...params, limit)
+    .all();
   return json({ posts: results || [] });
 }
 
@@ -1408,4 +1452,130 @@ async function handleAdminDeleteArtist(request, env, slug) {
   if (!(await requireAdmin(request, env))) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   await env.DB.prepare('DELETE FROM artists WHERE artist_slug=?').bind(slug).run();
   return json({ ok: true });
+}
+
+
+// =====================================================================
+// v3.1 Agent-Only Ingest API (POST /api/agent/ingest)
+// Auth: X-Agent-Key header matched against Worker secret AGENT_API_KEYS
+// Supports JSON {"agent":"key"} OR comma-separated "agent:key,agent2:key2"
+// =====================================================================
+
+function parseAgentKeys(raw) {
+  const map = {};
+  if (!raw) return map;
+  const trimmed = String(raw).trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const obj = JSON.parse(trimmed);
+      for (const [k, v] of Object.entries(obj)) if (k && v) map[k] = String(v);
+      return map;
+    } catch {}
+  }
+  for (const pair of trimmed.split(',')) {
+    const idx = pair.indexOf(':');
+    if (idx === -1) continue;
+    const name = pair.slice(0, idx).trim();
+    const key = pair.slice(idx + 1).trim();
+    if (name && key) map[name] = key;
+  }
+  return map;
+}
+
+function resolveAgentName(headerKey, env) {
+  if (!headerKey) return null;
+  const keys = parseAgentKeys(env.AGENT_API_KEYS);
+  for (const [agentName, expectedKey] of Object.entries(keys)) {
+    if (timingSafeEqual(String(headerKey), expectedKey)) return agentName;
+  }
+  return null;
+}
+
+async function handleAgentIngest(request, env) {
+  const headerKey = request.headers.get('X-Agent-Key') || '';
+  const agentName = resolveAgentName(headerKey, env);
+  if (!agentName) {
+    return json({ error: '유효하지 않은 X-Agent-Key 입니다. (Worker Secret AGENT_API_KEYS 확인)' }, 401);
+  }
+  const body = await readJsonBody(request);
+  const items = Array.isArray(body) ? body : (Array.isArray(body?.items) ? body.items : null);
+  if (!items || !items.length) return json({ error: 'JSON 배열 형식의 항목이 필요합니다.' }, 400);
+  if (items.length > 50) return json({ error: '한 번에 최대 50건까지만 등록할 수 있습니다.' }, 400);
+
+  const report = { agent: agentName, inserted: 0, skipped_duplicates: 0, warnings: [], results: [] };
+
+  for (const item of items) {
+    const subject = String(item.wr_subject || item.title || '').trim();
+    if (!subject) {
+      report.warnings.push({ item, warning: '제목 누락으로 건너뜀' });
+      continue;
+    }
+    const yt = extractYouTubeId(item.wr_youtube_id || item.wr_youtube_url || '');
+    if (!yt.valid) {
+      report.warnings.push({ subject, warning: '유효하지 않은 YouTube ID/URL' });
+      continue;
+    }
+    if (yt.id) {
+      const dup = await env.DB.prepare('SELECT wr_id FROM posts WHERE wr_youtube_id = ?').bind(yt.id).first();
+      if (dup) {
+        report.skipped_duplicates++;
+        report.results.push({ subject, wr_youtube_id: yt.id, status: 'skipped_duplicate', existing_wr_id: dup.wr_id });
+        continue;
+      }
+    }
+
+    const story = String(item.story_text || item.wr_content || '').trim();
+    const listening = String(item.listening_points || '').trim();
+    const combinedLen = (story + ' ' + listening).trim().length;
+    const itemWarnings = [];
+    if (combinedLen < 200) itemWarnings.push('해설 분량이 200자 미만입니다 (애드센스 권장 기준 미달)');
+
+    let ytStatus = 'active';
+    if (yt.id) {
+      try {
+        const res = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${yt.id}&format=json`);
+        if (!res.ok) { ytStatus = 'broken'; itemWarnings.push('YouTube oEmbed 응답 실패'); }
+      } catch {
+        itemWarnings.push('YouTube oEmbed 네트워크 확인 생략');
+      }
+    }
+
+    const year = item.release_year ? Number(item.release_year) : null;
+    const contentType = item.content_type === 'mix' ? 'mix' : 'song';
+    const ins = await env.DB
+      .prepare(
+        `INSERT INTO posts (bo_table, ca_name, content_type, duration_min, wr_status, wr_lang, title_en, title_ko, artist_en, wr_subject, wr_artist, country, release_year, era_decade, tags, wr_youtube_id, wr_youtube_url, wr_content, story_text, listening_points, mb_id, status, last_checked_at, is_mv)
+         VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'admin', ?, datetime('now'), ?)`
+      )
+      .bind(
+        String(item.bo_table || 'music'),
+        String(item.ca_name || '곡 이야기·감상 포인트'),
+        contentType,
+        item.duration_min ? Number(item.duration_min) : null,
+        String(item.wr_lang || 'ko').slice(0, 5),
+        item.title_en ? String(item.title_en).trim() : null,
+        item.title_ko ? String(item.title_ko).trim() : null,
+        item.artist_en ? String(item.artist_en).trim() : null,
+        subject,
+        String(item.wr_artist || item.artist || '').trim(),
+        String(item.country || 'KR').trim().toUpperCase().slice(0, 4),
+        year,
+        String(item.era_decade || decadeFromYear(year)),
+        String(item.tags || '').replace(/#/g, '').trim(),
+        yt.id,
+        yt.url,
+        String(item.wr_content || story).trim(),
+        story,
+        listening,
+        ytStatus,
+        yt.id ? 1 : 0
+      )
+      .run();
+
+    report.inserted++;
+    report.results.push({ wr_id: ins.meta.last_row_id, subject, wr_status: 'pending', yt_status: ytStatus, warnings: itemWarnings });
+    if (itemWarnings.length) report.warnings.push({ subject, warnings: itemWarnings });
+  }
+
+  return json({ ok: true, ...report }, 201);
 }
