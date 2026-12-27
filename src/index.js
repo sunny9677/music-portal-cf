@@ -21,19 +21,18 @@ const LOGIN_MAX_FAILS = 5;
 const LOGIN_LOCK_MINUTES = 15;
 
 const MUSIC_CATEGORIES = [
-  '가요·K-POP',
-  '팝',
-  '록',
-  'R&B·힙합',
-  '일렉트로닉·디스코',
-  '댄스스포츠',
-  '왈츠',
-  '룸바',
-  '지터벅',
-  '트로트',
-  '재즈·클래식',
-  'OST·뉴에이지',
-  '곡 이야기·감상 포인트',
+  'Pop',
+  'K-Pop',
+  'Rock',
+  'R&B / Soul',
+  'Jazz',
+  'Classical',
+  'Latin',
+  'Electronic / Dance',
+  'Soundtrack / Instrumental',
+  'World',
+  'Hip-Hop',
+  'Folk / Country',
 ];
 
 const SECURITY_HEADERS = {
@@ -381,7 +380,7 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
     title = '차트관 (TOP 200 · 장르별 · 시대별 · 뮤직비디오) | OMP';
   } else if (pathname === '/genres') {
     title = '장르관 — 장르별 음악 탐색 | OMP';
-    desc = '가요·K-POP, 팝, 록, R&B·힙합, 일렉트로닉, 댄스스포츠, 트로트, 재즈·클래식 등 장르별 명곡을 한눈에 탐색합니다.';
+    desc = 'Pop, K-Pop, Rock, R&B / Soul, Jazz, Classical, Latin, Electronic / Dance, Soundtrack / Instrumental, World 등 글로벌 표준 장르별 명곡을 한눈에 탐색합니다.';
   } else if (pathname === '/collections') {
     title = '컬렉션 — 테마별 추천 선곡 | OMP';
     desc = '드라이브, 감성 발라드, 레트로, 댄스스포츠 연습곡 등 테마별로 큐레이션한 추천 플레이리스트를 만나보세요.';
@@ -783,7 +782,7 @@ async function handleHome(env) {
     env.DB.prepare('SELECT * FROM artists ORDER BY popularity DESC LIMIT 12').all(),
     env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.wr_hit DESC LIMIT 10`).all(),
     env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.era_decade IN ('1970s','1980s','1990s') ORDER BY p.wr_hit DESC LIMIT 10`).all(),
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.ca_name IN ('댄스스포츠','왈츠','룸바','지터벅') ORDER BY p.wr_hit DESC LIMIT 10`).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND (p.tags LIKE '%댄스스포츠%' OR p.tags LIKE '%왈츠%' OR p.tags LIKE '%룸바%' OR p.tags LIKE '%지터벅%') ORDER BY p.wr_hit DESC LIMIT 10`).all(),
     env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.country != 'KR' ORDER BY p.wr_hit DESC LIMIT 10`).all(),
     env.DB.prepare(`SELECT wr_id, wr_subject, wr_artist, wr_hit, wr_youtube_id FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' ORDER BY wr_hit DESC LIMIT 10`).all(),
     env.DB.prepare(`SELECT wr_id, wr_subject, wr_artist, ca_name, created_at FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' ORDER BY wr_id DESC LIMIT 8`).all(),
@@ -835,7 +834,7 @@ async function handleCharts(url, env) {
     rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY (p.wr_hit + p.like_count * 2 + p.play_count) DESC LIMIT 200`).all();
   }
   const [{ results: genres }, { results: eras }] = await Promise.all([
-    env.DB.prepare("SELECT ca_name, COUNT(*) AS cnt FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' GROUP BY ca_name ORDER BY cnt DESC").all(),
+    env.DB.prepare("SELECT ca_name, COUNT(*) AS cnt FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' GROUP BY ca_name ORDER BY cnt DESC, ca_name ASC").all(),
     env.DB.prepare("SELECT era_decade, COUNT(*) AS cnt FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND era_decade != '' GROUP BY era_decade ORDER BY era_decade DESC").all(),
   ]);
   return json({ tab, filter, items: rows.results || [], genres: genres || [], eras: eras || [] });
@@ -1903,7 +1902,7 @@ async function handlePopularKeywords(env) {
 // --- 장르관 · 컬렉션관 ---------------------------------------------------
 
 async function handleGenres(env) {
-  const { results: genres } = await env.DB.prepare("SELECT ca_name, COUNT(*) AS cnt FROM posts WHERE bo_table = 'music' AND status = 'active' AND wr_status = 'published' GROUP BY ca_name ORDER BY cnt DESC").all();
+  const { results: genres } = await env.DB.prepare("SELECT ca_name, COUNT(*) AS cnt FROM posts WHERE bo_table = 'music' AND status = 'active' AND wr_status = 'published' GROUP BY ca_name ORDER BY cnt DESC, ca_name ASC").all();
   const out = [];
   for (const g of genres || []) {
     const top = await env.DB.prepare("SELECT wr_id, wr_subject, wr_artist, wr_youtube_id, wr_hit FROM posts WHERE bo_table = 'music' AND status = 'active' AND wr_status = 'published' AND ca_name = ? ORDER BY wr_hit DESC, wr_id DESC LIMIT 4").bind(g.ca_name).all();
