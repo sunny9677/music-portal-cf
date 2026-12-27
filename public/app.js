@@ -945,6 +945,7 @@ async function renderRoute() {
     else if (path === '/account') await renderAccount();
     else if (path === '/admin') await renderAdmin(params);
     else if (['/about', '/privacy', '/terms', '/contact'].includes(path)) renderStaticInfo(path.slice(1));
+    else if (path === '/sitemap') renderSitemap();
     else await renderHome();
   } catch (err) { root().innerHTML = `<div class="panel"><h2>페이지를 불러올 수 없습니다</h2><p>${esc(err.message)}</p></div>`; }
 }
@@ -1460,6 +1461,45 @@ async function renderAdmin(params) {
   }
 }
 
+// --- 사람용 사이트맵 (/sitemap) — 검색엔진용 /sitemap.xml 과 별개 -------------------
+
+function renderSitemap() {
+  const groups = [
+    { title: '음악 탐색', items: [
+      ['/', '홈', '추천 명곡 · 실시간 랭킹 · 인기 아티스트'],
+      ['/charts', '차트관', 'TOP 200 · 장르별 · 시대별 · 뮤직비디오 차트'],
+      ['/genres', '장르관', '장르별 음악 탐색'],
+      ['/eras', '시대관', '시대별 흐름과 연도별 스토리 아카이브'],
+      ['/collections', '컬렉션', '테마별 추천 선곡'],
+      ['/artists', '아티스트관', 'ㄱ~ㅎ · A~Z 색인과 아티스트별 대표곡'],
+      ['/discover', '발견', '추천 · 인기 급상승 · 태그 · 논스톱 모음'],
+      ['/search', '통합 검색', '곡 · 아티스트 · 태그 검색'],
+    ] },
+    { title: '매거진', items: [
+      ['/board/news', '음악 뉴스', '최신 음악계 소식, 페스티벌, 공연 이슈'],
+      ['/board/new-releases', '신곡·새 앨범', '주목할 만한 신곡과 앨범 리뷰'],
+      ['/board/history', '음악의 역사', '1960년대부터 현재까지 음악사의 결정적 순간들'],
+      ['/board/guide', '장르·용어 백과', '장르 특징, 템포(BPM), 리듬 구조와 감상 백과'],
+      ['/board/community', '자유·추천', '회원들이 자유롭게 곡을 추천하고 감상을 나누는 공간'],
+    ] },
+    { title: '내 음악 · 회원', items: [
+      ['/my-music', '내 음악', '맞춤 추천 · 최근 들은 곡 · 좋아한 음악 · 내 앨범'],
+      ['/messages', '쪽지함', '회원 간 쪽지'],
+      ['/write', '곡 · 글 등록', '새 곡과 글 등록'],
+      ['/login', '로그인 · 회원가입', '회원 로그인과 가입'],
+      ['/account', '내 계정', '내 정보 · 비밀번호 변경 · 포인트 내역'],
+    ] },
+    { title: '서비스 안내', items: [
+      ['/about', '사이트 소개', 'OMP(Open Music Platform) 소개'],
+      ['/privacy', '개인정보처리방침', '개인정보 수집·이용 안내'],
+      ['/terms', '이용약관', '서비스 이용 조건과 절차'],
+      ['/contact', '문의하기', '제휴 · 저작권 · 오류 제보'],
+    ] },
+  ];
+  const sec = (g) => `<section class="sitemap-group"><h2>${g.title}</h2><ul class="sitemap-list">${g.items.map(([href, label, desc]) => `<li><a href="${href}" data-link="${href}">${label}</a><span>${desc}</span></li>`).join('')}</ul></section>`;
+  root().innerHTML = `<div class="panel detail-layout sitemap-page"><h1>사이트맵</h1><p class="sitemap-lead">OMP(Open Music Platform)의 주요 메뉴와 게시판을 한눈에 정리했습니다.</p>${groups.map(sec).join('')}<p class="sitemap-xml-note">검색엔진용 사이트맵: <a href="/sitemap.xml" target="_blank" rel="noopener">/sitemap.xml</a></p></div>`;
+}
+
 // --- 라우터 (새 허브 4개 추가 + 상단 메뉴 활성 표시) --------------------------
 
 async function renderRoute() {
@@ -1483,6 +1523,7 @@ async function renderRoute() {
     else if (path === '/account') await renderAccount();
     else if (path === '/admin') await renderAdmin(params);
     else if (['/about', '/privacy', '/terms', '/contact'].includes(path)) renderStaticInfo(path.slice(1));
+    else if (path === '/sitemap') renderSitemap();
     else await renderHome();
   } catch (err) { root().innerHTML = `<div class="panel"><h2>페이지를 불러올 수 없습니다</h2><p>${esc(err.message)}</p></div>`; }
   try {
