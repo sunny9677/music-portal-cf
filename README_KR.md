@@ -1,3 +1,34 @@
+# 뮤직포털 v5.1 (리자 최종 완성판) — `music-portal-cf`
+
+Cloudflare **Workers + D1 무료 플랜** 기준. v5.0 공유 11종·소셜 로그인 4종·회원가입 봇 방지 위에 **① `/shop` 음악 장비 제휴샵 8종 정식 오픈**, **② 관리자 5종 풀업그레이드**, **③ 로딩 성능 최적화**를 더한 버전입니다.
+
+## v5.1 /shop 음악 장비 제휴샵 8종 + 관리자 5종 풀업그레이드 + 로딩 성능 최적화
+### Part A — `/shop` 음악 장비 제휴샵 8종 공식 오픈
+1. **상품 8종** — `shop_items` D1 테이블에 시드(무손실, `migrate_v51.sql`). 무선 헤드폰/이어폰 2 · 블루투스 스피커 2 · 턴테이블/CD 2 · USB 마이크 2. 전부 **쿠팡 파트너스 `lptag=AF5728702` 단축 링크**(302 검증 완료, 2026-12-29).
+2. **로컬 이미지** — 8장을 `public/shop/01~08_*` 로 저장소에 포함(외부 이미지 403/깨짐 0, CSP `img-src 'self'` 유지).
+3. **페이지 `/shop`** — 상단 내비게이션은 기본 7개 유지(장비샵 메뉴는 관리자에서 노출 전환 가능), **푸터 `🎧 장비샵` · 홈 하단 배너 · 사이트맵**으로 진입. 카테고리 필터 칩 `전체(8) · 🎧 헤드폰/이어폰(2) · 🔊 블루투스 스피커(2) · 💿 턴테이블/CD(2) · 🎙️ USB 마이크(2)` → 클릭 시 즉시 필터 + URL `?cat=`. 카드에 원본 이미지 · 상품명 · 가격(`가격·재고는 확인 시점 기준 변동될 수 있음`) · 평점/리뷰 · 한줄 추천 · **`쿠팡에서 보기 ↗`**(`target=_blank`, `rel="noopener noreferrer sponsored"`). 상·하단에 공정위 고지 `이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.` 필수 노출.
+4. **관리자 `/admin?tab=shop`** — 장비샵 상품 **추가/수정/숨김·노출/노출 순서 변경/삭제**. API: `GET /api/shop`, `GET/POST /api/admin/shop`, `PATCH/DELETE /api/admin/shop/:id`.
+
+### Part B — 관리자 5종 풀업그레이드 (기존 8탭 기능 100% 보존 + 신규 3탭)
+1. **게시판 · 메뉴 관리 (`/admin?tab=boards`)** — 게시판 목록(`GET /api/admin/boards`) · 생성/삭제 · **숨김/노출 토글**(`bo_hidden`) · 이름/설명(`bo_desc`) · 읽기/쓰기 최소 레벨 · 스킨 · 승인제 · **정렬 순서(`bo_order`)**. 숨김 게시판은 공개 `/api/boards`·`/api/posts` 목록에서 제외. **상단 내비게이션 메뉴** 노출/숨김/이름/링크/순서를 `site_settings.nav_menu`(JSON)로 편집 → 저장 즉시 상단 메뉴 반영.
+2. **외부 키 · 광고 상태/설정 (`/admin?tab=integrations`)** — 카카오·네이버·구글·페이스북 OAuth / Cloudflare Turnstile / Resend / YouTube Data API / 카카오 JS SDK / 에이전트 입고 API 의 **연결됨/미설정 배지 + Redirect URI 복사 버튼 + 설정 방법 안내**(`GET /api/admin/integrations`). **실제 시크릿 평문은 API/화면에 절대 반환하지 않고 Boolean 상태만 표시.** 애드센스 클라이언트 ID·상단/하단 슬롯 / 쿠팡 파트너스 ID·배너 ID / GA4 ID 의 ON/OFF 및 편집(`site_settings`).
+3. **방문자 · 인기곡 통계 대시보드 (`/admin?tab=analytics`)** — 신규 경량 일별 카운터 `page_views`(KST) + `visitor_days`(방문자 중복 제거, `mp_vid` 쿠키 1년) + `search_logs` 기반(`GET /api/admin/analytics`). 최근 14일 **SVG 막대(페이지뷰)+라인(방문자) 차트**(외부 라이브러리 0) · **인기 곡 TOP 10**(`wr_hit + play_count×2`) · **인기 검색어 TOP 10**(최근 30일) · 신규 가입(7/30일) · 게시글(7일/전체) · 댓글 · 장르별 비중 · 게시판별 글 수 요약 카드. 페이지뷰 기록은 `POST /api/pageview` → **`ctx.waitUntil()` 비동기 D1 기록**(응답 블로킹 0).
+4. **배너 · 팝업 · 공지 관리 (`/admin?tab=banners`)** — **홈 히어로 고정 곡** 지정/해제(`site_settings.hero_fixed_wr_id`; 없으면 기존 KST 5곡 자동 롤링) · **공지 팝업 CRUD**(제목·내용·링크·노출 기간·활성·순서, 방문자 **「오늘 하루 보지 않기」 localStorage** 지원) · **상단 공지 띠 배너** ON/OFF·문구·링크(`banners`, type=`strip`). 공개 `GET /api/banners`.
+5. **보안 · 금칙어 · 원클릭 백업 (`/admin?tab=security`)** — **IP 차단 목록 CRUD**(`blocked_ips`; 차단 IP는 글쓰기/댓글/쪽지/채팅/회원가입 **403**, 감사 로그 `ip_blocked`) · **금칙어 CRUD**(`banned_words`; 글/댓글/쪽지/채팅 자동 차단 + 감사 로그 `banned_word_blocked`) · **원클릭 백업**(`GET /api/admin/backup` → `omp-backup-YYYYMMDDHHmmss.json` attachment, `boards·posts·artists·site_settings·shop_items·banners·blocked_ips·banned_words` 8개 테이블, **비밀번호 해시·세션·OAuth 시크릿·회원 테이블 절대 제외**).
+
+### Part C — 로딩 성능 최적화 (「OMP를 불러오는 중...」 지연 해결)
+1. **ensureSchema 콜드 스타트 병목 제거** — `site_settings.schema_version` 경량 SELECT 1회로 최신(≥51)이면 즉시 종료. 첫 적용 시에는 DDL을 **`db.batch()` 한 번**으로, PRAGMA는 병렬 조회, ALTER도 batch. (기존: isolate 재시작마다 CREATE/ALTER 수십 개 직렬 실행)
+2. **부팅 병렬화 + SWR 캐시** — `/api/settings` 는 **localStorage SWR 캐시**(즉시 적용 후 백그라운드 갱신). `/api/auth/me` 와 `/api/settings` 동시 호출, 공개 페이지(홈·차트·컬렉션·장르·아티스트·발견·검색·장비샵)는 본문 API 도 `me` 와 **병렬 시작**.
+3. **응답 페이로드 경량화** — 목록·카드 쿼리용 `SONG_COLS_LITE` 도입(긴 `wr_content` 본문 제외, `story_text` 는 400자 발췌). 상세(`/api/posts/:id`)는 전체 본문 유지.
+4. **에지 캐시** — 익명 GET 공개 API(`/api/home · /api/genres · /api/eras · /api/collections · /api/artists · /api/shop · /api/boards`)에 Cache API + `Cache-Control: public, s-maxage=30, stale-while-revalidate=120`. **로그인 쿠키가 있거나 `/api/admin/*`·`/api/auth/*` 응답은 `no-store` 유지(캐시 금지)**.
+5. **방문 카운터 비동기** — `page_views` 기록은 `ctx.waitUntil()` 로 응답 후 실행.
+
+### DB (무손실)
+- `migrate_v51.sql` — 신규 테이블 `shop_items` · `page_views` · `visitor_days` · `banners` · `blocked_ips` (+ `boards.bo_order`, `boards.bo_hidden` 컬럼 추가, 장비샵 8종 시드, `schema_version=51`). `ensureSchema()` 가 첫 API 요청 시 자동·멱등 적용.
+- ⚠️ 이 Worker(v5.1+)는 첫 API 요청 시 자동 적용하므로 **별도 수동 마이그레이션 없이 배포만 하면 됩니다.**
+
+---
+
 # 뮤직포털 v4.0 (리자 최종 완성판) — `music-portal-cf`
 
 Cloudflare **Workers + D1 무료 플랜** 기준. 제미나이 v3.1(2단 포털 홈 디자인·동라디오·게시판 스킨·승인제)을 기반으로 그누보드7 스타일의 모듈(회원·게시판·관리자·댓글·좋아요·쪽지)을 완성한 버전입니다.
