@@ -614,9 +614,205 @@ function marqueeShelfHtml(items) {
   return `<div class="marquee-viewport" tabindex="0"><div class="marquee-track">${cards}${cards}</div></div>`;
 }
 
+// =====================================================================
+// v4.7: 오늘의 추천 명곡 — 일일 5곡 롤링 캐러셀
+//   · 5초 자동 회전 / 호버·포커스·터치 시 일시정지 / ‹ › 화살표 · 5개 닷 / SPA 라우트 이동 시 타이머 정리
+// =====================================================================
+const HERO_ROTATE_MS = 5000;
+let heroCarouselCleanup = null;
+
+function cleanupHeroCarousel() {
+  if (typeof heroCarouselCleanup === 'function') {
+    try { heroCarouselCleanup(); } catch {}
+  }
+  heroCarouselCleanup = null;
+}
+
+function heroStorySnippet(h, max = 150) {
+  const raw = String(h.story_text || h.wr_content || '').replace(/\s+/g, ' ').trim();
+  return raw.length > max ? raw.slice(0, max).trimEnd() + '…' : raw;
+}
+
+function heroSlideHtml(h, i, total) {
+  const story = heroStorySnippet(h, 150);
+  const yt = validYtId(h.wr_youtube_id) ? ytThumb(h.wr_youtube_id) : '';
+  const active = i === 0;
+  return `<article class="hero-slide${active ? ' is-active' : ''}" aria-roledescription="slide" aria-label="${i + 1} / ${total}"${active ? '' : ' aria-hidden="true" inert'}>
+    <div class="hero-copy">
+      <div class="hero-kicker-row"><span class="hero-kicker">오늘의 추천 명곡</span><span class="hero-count">${i + 1} / ${total}</span></div>
+      <h1 class="hero-title">${esc(h.wr_subject)}</h1>
+      <div class="hero-artist">${esc(h.wr_artist)} · ${esc(h.ca_name)}</div>
+      <p class="hero-story">${esc(story)}</p>
+      <a class="btn-cta" href="/song/${h.wr_id}" data-link="/song/${h.wr_id}"${active ? '' : ' tabindex="-1"'}>▶ 바로 듣기 · 곡 이야기</a>
+    </div>
+    ${yt ? `<a class="hero-thumb-link" href="/song/${h.wr_id}" data-link="/song/${h.wr_id}"${active ? '' : ' tabindex="-1" aria-hidden="true"'}><img class="hero-thumb" src="${yt}" alt="${esc(h.wr_subject)}" ${i === 0 ? '' : 'loading="lazy" '}decoding="async" /></a>` : '<span></span>'}
+  </article>`;
+}
+
+function heroCarouselHtml(heroes) {
+  const total = heroes.length;
+  if (total === 1) {
+    const h = heroes[0];
+    return `<section class="hero-banner">
+      <div>
+        <div class="hero-kicker">오늘의 추천 명곡</div>
+        <h1>${esc(h.wr_subject)}</h1>
+        <div class="hero-artist">${esc(h.wr_artist)} · ${esc(h.ca_name)}</div>
+        <p class="hero-story">${esc(heroStorySnippet(h, 150))}</p>
+        <a class="btn-cta" href="/song/${h.wr_id}" data-link="/song/${h.wr_id}">▶ 바로 듣기 · 곡 이야기</a>
+      </div>
+      ${validYtId(h.wr_youtube_id) ? `<a href="/song/${h.wr_id}" data-link="/song/${h.wr_id}"><img class="hero-thumb" src="${ytThumb(h.wr_youtube_id)}" alt="${esc(h.wr_subject)}" /></a>` : ''}
+    </section>`;
+  }
+  const slides = heroes.map((h, i) => heroSlideHtml(h, i, total)).join('');
+  const dots = heroes.map((h, i) => `<button type="button" class="hero-dot${i === 0 ? ' is-active' : ''}" data-hero-dot="${i}" role="tab" aria-selected="${i === 0 ? 'true' : 'false'}" aria-current="${i === 0 ? 'true' : 'false'}" aria-label="${i + 1}번째 추천곡: ${esc(h.wr_subject)}"></button>`).join('');
+  return `<section class="hero-carousel" aria-roledescription="carousel" aria-label="오늘의 추천 명곡" tabindex="0" data-hero-index="0">
+    <div class="hero-viewport">
+      <div class="hero-track" style="transform: translateX(0%)">${slides}</div>
+    </div>
+    <div class="hero-controls">
+      <button type="button" class="hero-arrow hero-arrow-prev" aria-label="이전 추천곡" title="이전 추천곡">‹</button>
+      <div class="hero-dots" role="tablist" aria-label="추천곡 선택">${dots}</div>
+      <button type="button" class="hero-arrow hero-arrow-next" aria-label="다음 추천곡" title="다음 추천곡">›</button>
+    </div>
+  </section>`;
+}
+
+function initHeroCarousel(total) {
+  cleanupHeroCarousel();
+  const carousel = root().querySelector('.hero-carousel');
+  if (!carousel || total < 2) return;
+  const track = carousel.querySelector('.hero-track');
+  const slides = Array.from(carousel.querySelectorAll('.hero-slide'));
+  const dots = Array.from(carousel.querySelectorAll('[data-hero-dot]'));
+  const prevBtn = carousel.querySelector('.hero-arrow-prev');
+  const nextBtn = carousel.querySelector('.hero-arrow-next');
+  if (!track || slides.length < 2 || !prevBtn || !nextBtn) return;
+
+  let index = 0;
+  let timer = null;
+  let touchResumeTimer = null;
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let swipedAt = 0;
+  const pauses = new Set();
+
+  const apply = (animate = true) => {
+    if (!animate) track.style.transition = 'none';
+    track.style.transform = `translateX(-${index * 100}%)`;
+    if (!animate) { void track.offsetWidth; track.style.transition = ''; }
+    slides.forEach((s, i) => {
+      const active = i === index;
+      s.classList.toggle('is-active', active);
+      if (active) { s.removeAttribute('aria-hidden'); s.removeAttribute('inert'); } else { s.setAttribute('aria-hidden', 'true'); s.setAttribute('inert', ''); }
+      s.querySelectorAll('a').forEach((a) => { if (active) a.removeAttribute('tabindex'); else a.setAttribute('tabindex', '-1'); });
+    });
+    dots.forEach((d, i) => {
+      const active = i === index;
+      d.classList.toggle('is-active', active);
+      d.setAttribute('aria-selected', active ? 'true' : 'false');
+      d.setAttribute('aria-current', active ? 'true' : 'false');
+    });
+    carousel.dataset.heroIndex = String(index);
+  };
+
+  const stopTimer = () => { if (timer) { clearInterval(timer); timer = null; } };
+  const startTimer = () => {
+    stopTimer();
+    if (pauses.size > 0) return;
+    timer = setInterval(() => {
+      if (!carousel.isConnected) { cleanupHeroCarousel(); return; }
+      go(index + 1);
+    }, HERO_ROTATE_MS);
+  };
+  const go = (next) => {
+    index = ((next % total) + total) % total;
+    apply(true);
+    if (pauses.size === 0) startTimer();
+  };
+  const setPause = (reason, on) => {
+    if (on) pauses.add(reason); else pauses.delete(reason);
+    if (pauses.size > 0) stopTimer(); else startTimer();
+  };
+
+  // 마우스가 있을 때만 호버 일시정지 (터치 탭으로 생기는 고정 :hover 무시)
+  const onMouseEnter = (e) => { if (e.pointerType !== 'touch' && e.pointerType !== 'pen') setPause('hover', true); };
+  const onMouseLeave = (e) => { if (e.pointerType !== 'touch' && e.pointerType !== 'pen') setPause('hover', false); };
+  const onFocusIn = () => setPause('focus', true);
+  const onFocusOut = (e) => { if (!carousel.contains(e.relatedTarget)) setPause('focus', false); };
+  const onTouchStart = (e) => {
+    const t = e.touches && e.touches[0];
+    if (t) { touchStartX = t.clientX; touchStartY = t.clientY; }
+    if (touchResumeTimer) { clearTimeout(touchResumeTimer); touchResumeTimer = null; }
+    setPause('touch', true);
+  };
+  const onTouchEnd = (e) => {
+    const t = e.changedTouches && e.changedTouches[0];
+    if (t) {
+      const dx = t.clientX - touchStartX;
+      const dy = t.clientY - touchStartY;
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2) { swipedAt = Date.now(); go(dx < 0 ? index + 1 : index - 1); }
+    }
+    if (touchResumeTimer) clearTimeout(touchResumeTimer);
+    touchResumeTimer = setTimeout(() => { touchResumeTimer = null; setPause('touch', false); }, 800);
+  };
+  const onTouchCancel = () => {
+    if (touchResumeTimer) clearTimeout(touchResumeTimer);
+    touchResumeTimer = setTimeout(() => { touchResumeTimer = null; setPause('touch', false); }, 800);
+  };
+  const onKeyDown = (e) => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); go(index - 1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); go(index + 1); }
+  };
+  const onClickCapture = (e) => {
+    if (Date.now() - swipedAt < 400 && e.target.closest && e.target.closest('a')) { e.preventDefault(); e.stopPropagation(); }
+  };
+  const onPrevClick = (e) => { go(index - 1); if (e.detail > 0) prevBtn.blur(); };
+  const onNextClick = (e) => { go(index + 1); if (e.detail > 0) nextBtn.blur(); };
+  const onDotClick = (i) => (e) => { go(i); if (e.detail > 0) dots[i].blur(); };
+  const dotHandlers = dots.map((d, i) => onDotClick(i));
+  const onVisibility = () => setPause('hidden', Boolean(document.hidden));
+
+  carousel.addEventListener('pointerenter', onMouseEnter);
+  carousel.addEventListener('pointerleave', onMouseLeave);
+  carousel.addEventListener('focusin', onFocusIn);
+  carousel.addEventListener('focusout', onFocusOut);
+  carousel.addEventListener('touchstart', onTouchStart, { passive: true });
+  carousel.addEventListener('touchend', onTouchEnd, { passive: true });
+  carousel.addEventListener('touchcancel', onTouchCancel, { passive: true });
+  carousel.addEventListener('keydown', onKeyDown);
+  carousel.addEventListener('click', onClickCapture, true);
+  prevBtn.addEventListener('click', onPrevClick);
+  nextBtn.addEventListener('click', onNextClick);
+  dots.forEach((d, i) => d.addEventListener('click', dotHandlers[i]));
+  document.addEventListener('visibilitychange', onVisibility);
+
+  heroCarouselCleanup = () => {
+    stopTimer();
+    if (touchResumeTimer) { clearTimeout(touchResumeTimer); touchResumeTimer = null; }
+    carousel.removeEventListener('pointerenter', onMouseEnter);
+    carousel.removeEventListener('pointerleave', onMouseLeave);
+    carousel.removeEventListener('focusin', onFocusIn);
+    carousel.removeEventListener('focusout', onFocusOut);
+    carousel.removeEventListener('touchstart', onTouchStart);
+    carousel.removeEventListener('touchend', onTouchEnd);
+    carousel.removeEventListener('touchcancel', onTouchCancel);
+    carousel.removeEventListener('keydown', onKeyDown);
+    carousel.removeEventListener('click', onClickCapture, true);
+    prevBtn.removeEventListener('click', onPrevClick);
+    nextBtn.removeEventListener('click', onNextClick);
+    dots.forEach((d, i) => d.removeEventListener('click', dotHandlers[i]));
+    document.removeEventListener('visibilitychange', onVisibility);
+  };
+
+  apply(false);
+  if (document.hidden) pauses.add('hidden');
+  startTimer();
+}
+
 async function renderHome() {
   const data = await api('/api/home');
-  const h = data.hero;
+  const heroes = (Array.isArray(data.heroes) && data.heroes.length ? data.heroes : (data.hero ? [data.hero] : [])).slice(0, 5);
   const initKoBtns = KO_INITIALS.map((c) => `<a class="idx-btn" href="/artists?initial_ko=${encodeURIComponent(c)}" data-link="/artists?initial_ko=${encodeURIComponent(c)}">${c}</a>`).join('');
   const initEnBtns = EN_INITIALS.slice(0, 13).map((c) => `<a class="idx-btn" href="/artists?initial_en=${c}" data-link="/artists?initial_en=${c}">${c}</a>`).join('');
   const artistCircles = (data.artists || []).map((a) => `
@@ -628,16 +824,7 @@ async function renderHome() {
   root().innerHTML = `
     <div class="portal-grid">
       <div class="portal-main">
-        ${h ? `<section class="hero-banner">
-          <div>
-            <div class="hero-kicker">오늘의 추천 명곡</div>
-            <h1>${esc(h.wr_subject)}</h1>
-            <div class="hero-artist">${esc(h.wr_artist)} · ${esc(h.ca_name)}</div>
-            <p class="hero-story">${esc((h.story_text || '').slice(0, 150))}</p>
-            <a class="btn-cta" href="/song/${h.wr_id}" data-link="/song/${h.wr_id}">▶ 바로 듣기 · 곡 이야기</a>
-          </div>
-          ${validYtId(h.wr_youtube_id) ? `<a href="/song/${h.wr_id}" data-link="/song/${h.wr_id}"><img class="hero-thumb" src="${ytThumb(h.wr_youtube_id)}" alt="${esc(h.wr_subject)}" /></a>` : ''}
-        </section>` : ''}
+        ${heroes.length ? heroCarouselHtml(heroes) : ''}
 
         <section class="panel">
           <div class="panel-head"><h2>인기 아티스트 (ㄱ~ㅎ · A~Z)</h2><a class="more-link" href="/artists" data-link="/artists">전체 아티스트 →</a></div>
@@ -697,6 +884,7 @@ async function renderHome() {
     const mix = data.mixes[Number(el.dataset.mixIdx)];
     openDongRadio(mix);
   }));
+  initHeroCarousel(heroes.length);
 }
 
 function renderRankItems(ranking, tab) {
@@ -746,7 +934,8 @@ async function renderArtistDetail(slug) {
 async function renderEras() {
   const data = await api('/api/eras');
   const isAdmin = state.user && state.user.mb_level >= 10;
-  root().innerHTML = `<div class="panel"><div class="panel-head"><h2>시대관 · 연도별 스토리 아카이브</h2>${isAdmin ? `<a href="/admin?tab=content" data-link="/admin?tab=content" class="btn btn-accent">관리자 편집</a>` : ''}</div><div class="tag-cloud">${(data.decades || []).map((d) => `<a class="idx-btn" href="/charts?tab=era&filter=${encodeURIComponent(d.era_decade)}" data-link="/charts?tab=era&filter=${encodeURIComponent(d.era_decade)}">${esc(d.era_decade)} (${d.cnt}곡)</a>`).join('')}</div>${(data.stories || []).map((e) => `<article class="era-card"><div class="era-year-badge"><strong>${e.year}</strong><span>${esc(e.era_decade)}</span></div><div><span class="pill">${esc(e.category_label)}</span><h3 style="margin:6px 0">${esc(e.keyword_title)}</h3><p style="margin:0 0 10px; font-size:14px;">${esc(e.story_text)}</p>${e.featured_wr_id ? `<a class="btn btn-accent" href="/song/${e.featured_wr_id}" data-link="/song/${e.featured_wr_id}">▶ ${esc(e.wr_subject)} 바로 듣기</a>` : ''}</div>${validYtId(e.wr_youtube_id) ? `<img class="era-thumb" src="${ytThumb(e.wr_youtube_id)}" alt="${esc(e.wr_subject)}" loading="lazy" />` : ''}</article>`).join('')}</div>`;
+  const eraChartHref = (d) => `/charts?tab=era&filter=${encodeURIComponent(d)}`;
+  root().innerHTML = `<div class="panel"><div class="panel-head"><h2>시대관 · 연도별 스토리 아카이브</h2>${isAdmin ? `<a href="/admin?tab=content" data-link="/admin?tab=content" class="btn btn-accent">관리자 편집</a>` : ''}</div><div class="tag-cloud">${(data.decades || []).map((d) => `<a class="idx-btn" href="${eraChartHref(d.era_decade)}" data-link="${eraChartHref(d.era_decade)}">${esc(d.era_decade)} (${d.cnt}곡)</a>`).join('')}</div>${(data.stories || []).map((e) => `<article class="era-card"><a class="era-year-link" href="${eraChartHref(e.era_decade)}" data-link="${eraChartHref(e.era_decade)}" aria-label="${e.year} ${esc(e.era_decade)} 차트 보기" title="${esc(e.era_decade)} 차트 보기"><div class="era-year-badge"><strong>${e.year}</strong><span>${esc(e.era_decade)}</span></div></a><div><span class="pill">${esc(e.category_label)}</span><h3 class="era-title" style="margin:6px 0"><a class="era-title-link" href="${eraChartHref(e.era_decade)}" data-link="${eraChartHref(e.era_decade)}">${esc(e.keyword_title)}</a></h3><p style="margin:0 0 10px; font-size:14px;">${esc(e.story_text)}</p>${e.featured_wr_id ? `<a class="btn btn-accent" href="/song/${e.featured_wr_id}" data-link="/song/${e.featured_wr_id}">▶ ${esc(e.wr_subject)} 바로 듣기</a>` : ''}</div>${validYtId(e.wr_youtube_id) ? `<img class="era-thumb" src="${ytThumb(e.wr_youtube_id)}" alt="${esc(e.wr_subject)}" loading="lazy" />` : ''}</article>`).join('')}</div>`;
 }
 
 async function renderDiscovery(params) {
@@ -1622,6 +1811,7 @@ function renderSitemap() {
 // --- 라우터 (새 허브 4개 추가 + 상단 메뉴 활성 표시) --------------------------
 
 async function renderRoute() {
+  cleanupHeroCarousel(); // SPA 라우트 이동 시 추천 명곡 캐러셀 타이머·리스너 정리
   const path = location.pathname; const params = new URLSearchParams(location.search);
   try {
     if (path === '/' || path === '/index.html') await renderHome();

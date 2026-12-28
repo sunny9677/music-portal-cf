@@ -177,6 +177,53 @@ a { color: inherit; text-decoration: none; }
   font-weight: 800; font-size: 14px; padding: 9px 16px; border-radius: 8px; border: none; cursor: pointer;
 }
 
+/* v4.7: 오늘의 추천 명곡 — 일일 5곡 롤링 캐러셀 */
+.hero-carousel {
+  position: relative; background: linear-gradient(135deg, #1b224f, #5b2d90); color: #fff;
+  border-radius: 14px; padding: 20px 20px 10px; margin-bottom: 16px; overflow: hidden; box-shadow: var(--shadow);
+}
+.hero-carousel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hero-viewport { overflow: hidden; border-radius: 10px; }
+.hero-track { display: flex; transition: transform .55s cubic-bezier(.22, .61, .36, 1); will-change: transform; }
+.hero-slide {
+  flex: 0 0 100%; min-width: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; align-items: center;
+}
+.hero-slide > * { min-width: 0; }
+.hero-slide h1, .hero-title { margin: 6px 0 8px; font-size: 25px; line-height: 1.2; color: #fff; overflow-wrap: break-word; }
+.hero-copy { min-width: 0; }
+.hero-kicker-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hero-count {
+  display: inline-block; font-size: 10.5px; font-weight: 800; letter-spacing: .3px; line-height: 1.5;
+  color: rgba(255,255,255,.78); background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.2);
+  border-radius: 99px; padding: 1px 7px; white-space: nowrap;
+}
+.hero-slide .hero-story { min-height: 2.7em; }
+.hero-thumb-link { display: block; min-width: 0; }
+.hero-controls { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; }
+.hero-arrow {
+  display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0 0 2px;
+  border-radius: 50%; border: 1px solid rgba(255,255,255,.26); background: rgba(255,255,255,.12); color: #fff;
+  font-size: 21px; line-height: 1; font-weight: 700; cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, transform .15s ease;
+}
+.hero-arrow:hover, .hero-arrow:focus-visible { background: rgba(255,255,255,.24); border-color: rgba(255,255,255,.55); }
+.hero-arrow:active { transform: scale(.94); }
+.hero-arrow:focus-visible, .hero-dot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hero-dots { display: flex; align-items: center; justify-content: center; gap: 2px; }
+.hero-dot {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 28px; padding: 0;
+  border: none; background: transparent; cursor: pointer;
+}
+.hero-dot::before {
+  content: ''; display: block; width: 8px; height: 8px; border-radius: 99px; background: rgba(255,255,255,.38);
+  transition: width .25s ease, background .25s ease;
+}
+.hero-dot:hover::before { background: rgba(255,255,255,.75); }
+.hero-dot.is-active::before { width: 20px; background: var(--accent); }
+@media (prefers-reduced-motion: reduce) {
+  .hero-track { transition: none; }
+}
+
 /* Circular Artist Shelf Auto-Marquee */
 .index-bar { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
 .idx-btn {
@@ -287,6 +334,13 @@ a { color: inherit; text-decoration: none; }
 .era-year-badge { background: linear-gradient(135deg, #1b224f, #6d28d9); color: #fff; border-radius: 10px; padding: 18px 8px; text-align: center; }
 .era-year-badge strong { display: block; font-size: 26px; font-weight: 900; color: var(--accent); }
 .era-year-badge span { font-size: 11.5px; opacity: 0.9; }
+/* v4.7: 연도 배지·스토리 제목 클릭 → 해당 시대 차트로 이동 */
+.era-year-link { display: block; min-width: 0; color: inherit; text-decoration: none; cursor: pointer; border-radius: 10px; transition: opacity .15s ease, transform .15s ease; }
+.era-year-link:hover, .era-year-link:focus-visible { opacity: .9; transform: translateY(-1px) scale(1.02); }
+.era-year-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.era-title-link { color: inherit; text-decoration: none; cursor: pointer; transition: opacity .15s ease; }
+.era-title-link:hover, .era-title-link:focus-visible { opacity: .78; text-decoration: none; }
+.era-title-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .era-thumb { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 8px; }
 
 /* Gnuboard 7-Style Left Sidebar Admin Center */
@@ -438,7 +492,7 @@ a { color: inherit; text-decoration: none; }
 
 /* Responsive — CRITICAL FIX: minmax(0, 1fr) prevents mobile horizontal blowout */
 @media (max-width: 980px) {
-  .portal-grid, .hero-banner, .era-card, .admin-shell, .skin-webzine-item {
+  .portal-grid, .hero-banner, .hero-slide, .era-card, .admin-shell, .skin-webzine-item {
     grid-template-columns: minmax(0, 1fr);
   }
   .admin-sidebar {
@@ -638,7 +692,16 @@ a { color: inherit; text-decoration: none; }
   html[data-theme="light"][data-view-mode="mobile"] { background: #e6e3f5; }
   html[data-view-mode="mobile"] body { max-width: 390px; margin: 0 auto; min-height: 100vh; box-shadow: 0 0 0 1px var(--border), 0 12px 48px rgba(0, 0, 0, 0.45); }
   /* 980px 이하(1단 스택) 규칙 재적용 */
-  html[data-view-mode="mobile"] .portal-grid, html[data-view-mode="mobile"] .hero-banner, html[data-view-mode="mobile"] .era-card, html[data-view-mode="mobile"] .admin-shell, html[data-view-mode="mobile"] .skin-webzine-item { grid-template-columns: minmax(0, 1fr); }
+  html[data-view-mode="mobile"] .portal-grid, html[data-view-mode="mobile"] .hero-banner, html[data-view-mode="mobile"] .hero-slide, html[data-view-mode="mobile"] .era-card, html[data-view-mode="mobile"] .admin-shell, html[data-view-mode="mobile"] .skin-webzine-item { grid-template-columns: minmax(0, 1fr); }
+  html[data-view-mode="mobile"] .hero-carousel { padding: 14px 14px 8px; }
+  html[data-view-mode="mobile"] .hero-slide { gap: 12px; }
+  html[data-view-mode="mobile"] .hero-slide h1 { font-size: 20px; }
+  html[data-view-mode="mobile"] .hero-slide .hero-story { font-size: 13px; margin-bottom: 12px; }
+  html[data-view-mode="mobile"] .hero-controls { gap: 8px; margin-top: 8px; }
+  html[data-view-mode="mobile"] .hero-arrow { width: 38px; height: 38px; font-size: 23px; }
+  html[data-view-mode="mobile"] .hero-dot { width: 30px; height: 34px; }
+  html[data-view-mode="mobile"] .hero-dot::before { width: 9px; height: 9px; }
+  html[data-view-mode="mobile"] .hero-dot.is-active::before { width: 22px; }
   html[data-view-mode="mobile"] .admin-sidebar { position: static; display: flex; gap: 6px; padding: 8px; }
   html[data-view-mode="mobile"] .admin-sidebar h2 { display: none; }
   html[data-view-mode="mobile"] .admin-nav-btn { width: auto; flex-shrink: 0; margin: 0; }
@@ -693,6 +756,21 @@ a { color: inherit; text-decoration: none; }
   html[data-view-mode="mobile"] .radio-player-bar { left: 50%; right: auto; width: 390px; transform: translateX(-50%); }
   html[data-view-mode="mobile"] .radio-queue-panel { left: 50%; right: auto; width: 374px; transform: translateX(-50%); }
   html[data-view-mode="mobile"] .toast { left: 50%; right: auto; transform: translateX(-50%); }
+}
+
+/* =====================================================================
+   v4.7 모바일(≤720px) 오늘의 추천 명곡 캐러셀 — 여백 압축 · 터치 쉬운 화살표/닷
+   ===================================================================== */
+@media (max-width: 720px) {
+  .hero-carousel { padding: 14px 14px 8px; }
+  .hero-slide { gap: 12px; }
+  .hero-slide h1 { font-size: 20px; }
+  .hero-slide .hero-story { font-size: 13px; margin-bottom: 12px; }
+  .hero-controls { gap: 8px; margin-top: 8px; }
+  .hero-arrow { width: 38px; height: 38px; font-size: 23px; }
+  .hero-dot { width: 30px; height: 34px; }
+  .hero-dot::before { width: 9px; height: 9px; }
+  .hero-dot.is-active::before { width: 22px; }
 }
 
 /* =====================================================================
