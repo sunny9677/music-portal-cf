@@ -776,6 +776,15 @@ const MIX_SQL = `(COALESCE(p.content_type, 'song') = 'mix' OR p.wr_subject LIKE 
 // 차트관(단곡 전용)에서는 이 판별식에 걸리는 모음을 제외한다
 const SINGLE_SQL = `NOT ${MIX_SQL}`;
 
+// v4.8: 뮤직비디오(MV) 탭 판별식 — 제목에 공식 뮤직비디오 표기(Official Video · Official Music Video · Official MV · M/V · [MV] · Video Oficial 등)가 있는 곡만
+//   · 공식 오디오(Official Audio) · 가사 영상(Lyric) · Visualizer 는 제외
+const MV_TITLE_SQL = `(p.wr_subject LIKE '%official video%' OR p.wr_subject LIKE '%official music video%' OR p.wr_subject LIKE '%official mv%' OR p.wr_subject LIKE '%official hd video%' OR p.wr_subject LIKE '%official 4k video%' OR p.wr_subject LIKE '%m/v%' OR p.wr_subject LIKE '%[mv]%' OR p.wr_subject LIKE '% mv %' OR p.wr_subject LIKE '% mv' OR p.wr_subject LIKE '%video oficial%' OR p.wr_subject LIKE '%뮤직비디오%') AND p.wr_subject NOT LIKE '%audio%' AND p.wr_subject NOT LIKE '%lyric%' AND p.wr_subject NOT LIKE '%visualizer%'`;
+
+// v4.8: 시대별 단곡 집계 — /api/eras(시대관 칩)와 /api/charts?tab=era(시대별 차트 칩)가 같은 규칙(SINGLE_SQL + 같은 WHERE/GROUP BY)을 쓰도록 공유
+const SINGLE_DECADE_COUNT_SQL = `SELECT p.era_decade, COUNT(*) AS cnt FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.era_decade != '' GROUP BY p.era_decade ORDER BY p.era_decade DESC`;
+// v4.8: 장르별 단곡 집계 — /genres(장르관 카드)와 /api/charts?tab=genre(장르별 차트 칩)가 같은 규칙을 쓰도록 공유
+const SINGLE_GENRE_COUNT_SQL = `SELECT p.ca_name, COUNT(*) AS cnt FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} GROUP BY p.ca_name ORDER BY cnt DESC, p.ca_name ASC`;
+
 const SONG_COLS = `p.wr_id, p.bo_table, p.ca_name, p.wr_subject, p.wr_artist, p.artist_slug,
   p.country, p.continent, p.sub_genre, p.release_year, p.era_decade, p.tags,
   p.content_type, p.duration_min, p.wr_status, p.wr_lang, p.title_en, p.title_ko, p.artist_en, p.wr_youtube_id, p.wr_content, p.story_text, p.wr_hit, p.like_count, p.play_count, p.is_mv, p.status, p.created_at,
@@ -901,22 +910,31 @@ async function handleBoards(env) {
 
 async function handleCharts(url, env) {
   const tab = url.searchParams.get('tab') || 'top200';
-  const filter = (url.searchParams.get('filter') || '').trim();
-  let rows;
+  let filter = (url.searchParams.get('filter') || '').trim();
   // 차트관 4개 탭(TOP 200 · 장르별 · 시대별 · 뮤직비디오)은 단곡만 노출 — 논스톱 모음(1h+)은 /discover?tab=mixes 에서만
-  if (tab === 'genre' && filter) {
-    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.ca_name=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all();
-  } else if (tab === 'era' && filter) {
-    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.era_decade=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all();
+  const [{ results: genres }, { results: eras }] = await Promise.all([
+    env.DB.prepare(SINGLE_GENRE_COUNT_SQL).all(),
+    env.DB.prepare(SINGLE_DECADE_COUNT_SQL).all(),
+  ]);
+  // v4.8: 필터 없이 /charts?tab=genre · ?tab=era 로 들어오면 첫 번째 칩을 기본 선택 (전체 160곡 그대로 노출 · 0곡 칩 방지)
+  if (!filter && tab === 'genre') filter = genres?.[0]?.ca_name || '';
+  if (!filter && tab === 'era') filter = eras?.[0]?.era_decade || '';
+
+  let rows;
+  if (tab === 'genre') {
+    rows = filter
+      ? await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.ca_name=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all()
+      : { results: [] };
+  } else if (tab === 'era') {
+    rows = filter
+      ? await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.era_decade=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all()
+      : { results: [] };
   } else if (tab === 'mv') {
-    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.is_mv=1 AND p.wr_youtube_id IS NOT NULL ORDER BY (p.wr_hit + p.like_count * 3) DESC LIMIT 200`).all();
+    // v4.8: 뮤직비디오 탭 — TOP 200 과 같은 정렬이 아니라 '공식 MV 제목 + 좋아요·조회·재생 가중 점수'로 따로 뽑는다
+    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.is_mv=1 AND p.wr_youtube_id IS NOT NULL AND TRIM(p.wr_youtube_id) != '' AND ${MV_TITLE_SQL} ORDER BY (p.like_count * 5 + p.wr_hit * 2 + p.play_count) DESC, p.wr_id DESC LIMIT 200`).all();
   } else {
     rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} ORDER BY (p.wr_hit + p.like_count * 2 + p.play_count) DESC LIMIT 200`).all();
   }
-  const [{ results: genres }, { results: eras }] = await Promise.all([
-    env.DB.prepare(`SELECT p.ca_name, COUNT(*) AS cnt FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} GROUP BY p.ca_name ORDER BY cnt DESC, p.ca_name ASC`).all(),
-    env.DB.prepare(`SELECT p.era_decade, COUNT(*) AS cnt FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.era_decade != '' GROUP BY p.era_decade ORDER BY p.era_decade DESC`).all(),
-  ]);
   return json({ tab, filter, items: rows.results || [], genres: genres || [], eras: eras || [] });
 }
 
@@ -954,7 +972,8 @@ async function handleEras(env) {
        FROM era_stories e LEFT JOIN posts p ON e.featured_wr_id = p.wr_id
        ORDER BY e.year DESC`
     ).all(),
-    env.DB.prepare("SELECT era_decade, COUNT(*) AS cnt FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND era_decade != '' GROUP BY era_decade ORDER BY era_decade DESC").all(),
+    // v4.8: /charts?tab=era 와 같은 단곡 기준(SINGLE_SQL)으로 집계 — 논스톱 모음 제외, 곡 수 100% 일치, 0곡 칩 없음
+    env.DB.prepare(SINGLE_DECADE_COUNT_SQL).all(),
   ]);
   return json({ stories: stories || [], decades: decades || [] });
 }
@@ -1326,7 +1345,7 @@ async function handleAdminUpsertArtist(request, env) {
     )
     .bind(slug, String(b.name_ko || slug), String(b.name_en || slug), String(b.name_local || ''), String(b.country || 'KR'), String(b.continent || 'Asia'), String(b.artist_type || 'solo'), String(b.initial_ko || ''), String(b.initial_en || '').toUpperCase(), String(b.image_url || ''), String(b.bio || ''), Number(b.popularity || 50))
     .run();
-  await logAudit(env, adminAuth.user.mb_id, 'artist', `아티스트 저장: ${slug}`);
+  await logAudit(env, auth.user.mb_id, 'artist', `아티스트 저장: ${slug}`);
   return json({ ok: true, artist_slug: slug });
 }
 
@@ -1405,7 +1424,7 @@ async function handleAdminUpdatePostStatus(request, env, wrId) {
   if (!['active', 'broken', 'hidden'].includes(nextStatus)) return json({ error: '유효하지 않은 영상 상태입니다.' }, 400);
   if (!['published', 'pending', 'rejected', 'hidden'].includes(nextWrStatus)) return json({ error: '유효하지 않은 승인 상태입니다.' }, 400);
   await env.DB.prepare("UPDATE posts SET status=?, wr_status=?, last_checked_at=datetime('now') WHERE wr_id=?").bind(nextStatus, nextWrStatus, wrId).run();
-  await logAudit(env, adminAuth.user.mb_id, 'post_status', `#${wrId}: status=${nextStatus}, wr_status=${nextWrStatus}`);
+  await logAudit(env, auth.user.mb_id, 'post_status', `#${wrId}: status=${nextStatus}, wr_status=${nextWrStatus}`);
   return json({ ok: true, wr_id: wrId, status: nextStatus, wr_status: nextWrStatus });
 }
 
@@ -1982,10 +2001,11 @@ async function handlePopularKeywords(env) {
 // --- 장르관 · 컬렉션관 ---------------------------------------------------
 
 async function handleGenres(env) {
-  const { results: genres } = await env.DB.prepare("SELECT ca_name, COUNT(*) AS cnt FROM posts WHERE bo_table = 'music' AND status = 'active' AND wr_status = 'published' GROUP BY ca_name ORDER BY cnt DESC, ca_name ASC").all();
+  // v4.8: 장르관 카드도 차트관(장르별)과 같은 단곡 기준(SINGLE_SQL) — 논스톱 모음 제외, 곡 수 일치
+  const { results: genres } = await env.DB.prepare(SINGLE_GENRE_COUNT_SQL).all();
   const out = [];
   for (const g of genres || []) {
-    const top = await env.DB.prepare("SELECT wr_id, wr_subject, wr_artist, wr_youtube_id, wr_hit FROM posts WHERE bo_table = 'music' AND status = 'active' AND wr_status = 'published' AND ca_name = ? ORDER BY wr_hit DESC, wr_id DESC LIMIT 4").bind(g.ca_name).all();
+    const top = await env.DB.prepare(`SELECT p.wr_id, p.wr_subject, p.wr_artist, p.wr_youtube_id, p.wr_hit FROM posts p WHERE p.bo_table = 'music' AND p.status = 'active' AND p.wr_status = 'published' AND ${SINGLE_SQL} AND p.ca_name = ? ORDER BY p.wr_hit DESC, p.wr_id DESC LIMIT 4`).bind(g.ca_name).all();
     out.push({ ca_name: g.ca_name, cnt: g.cnt, top: top.results || [] });
   }
   return json({ genres: out });
