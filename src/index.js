@@ -781,9 +781,79 @@ const SONG_COLS = `p.wr_id, p.bo_table, p.ca_name, p.wr_subject, p.wr_artist, p.
   p.content_type, p.duration_min, p.wr_status, p.wr_lang, p.title_en, p.title_ko, p.artist_en, p.wr_youtube_id, p.wr_content, p.story_text, p.wr_hit, p.like_count, p.play_count, p.is_mv, p.status, p.created_at,
   (SELECT COUNT(*) FROM comments c WHERE c.wr_id = p.wr_id) AS comment_count`;
 
+// =====================================================================
+// v4.7: 오늘의 추천 명곡 — KST 날짜 시드 일일 회전 5곡 (장르 다양성 우선)
+//   · D1 스키마 변경 0 · 읽기 전용 · 같은 날짜에는 항상 같은 5곡(순서 포함)
+// =====================================================================
+const HERO_COUNT = 5;
+const HERO_YT_RE = /^[a-zA-Z0-9_-]{11}$/;
+
+// KST(Asia/Seoul, UTC+9) 기준 YYYY-MM-DD 날짜 키
+function kstDateKey(nowMs = Date.now()) {
+  return new Date(nowMs + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+// 날짜 문자열 → 32bit 시드 (FNV-1a)
+function heroHashSeed(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+// mulberry32 결정적 PRNG — 같은 시드면 항상 같은 수열
+function heroMulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// 일일 시드로 후보를 결정적으로 섞고 → 장르 5종 우선 5곡 → 장르가 모자라면 남은 곡으로 중복 없이 채움
+function pickDailyHeroes(candidates, dateKey, count = HERO_COUNT) {
+  const pool = (candidates || []).filter((t) => t && HERO_YT_RE.test(String(t.wr_youtube_id || '')));
+  if (!pool.length) return [];
+  const rnd = heroMulberry32(heroHashSeed(`omp-hero-v1:${dateKey}`));
+  const shuffled = pool.slice();
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    const tmp = shuffled[i]; shuffled[i] = shuffled[j]; shuffled[j] = tmp;
+  }
+  const picked = [];
+  const usedIds = new Set();
+  const usedGenres = new Set();
+  const genreOf = (t) => String(t.ca_name || '').trim() || '__none__';
+  // 1차: 서로 다른 장르에서 1곡씩
+  for (const t of shuffled) {
+    if (picked.length >= count) break;
+    const g = genreOf(t);
+    if (usedGenres.has(g) || usedIds.has(t.wr_id)) continue;
+    usedGenres.add(g);
+    usedIds.add(t.wr_id);
+    picked.push(t);
+  }
+  // 2차: 장르 종류가 count보다 적으면 남은 곡으로 채움 (wr_id 중복 금지)
+  if (picked.length < count) {
+    for (const t of shuffled) {
+      if (picked.length >= count) break;
+      if (usedIds.has(t.wr_id)) continue;
+      usedIds.add(t.wr_id);
+      picked.push(t);
+    }
+  }
+  return picked;
+}
+
 async function handleHome(env) {
-  const [heroRes, artistsRes, popularRes, retroRes, danceRes, globalRes, top10Res, latestRes, recentCommentsRes] = await Promise.all([
-    env.DB.prepare(`SELECT ${SONG_COLS}, p.story_text FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.wr_hit DESC LIMIT 1`).first(),
+  const [heroPoolRes, artistsRes, popularRes, retroRes, danceRes, globalRes, top10Res, latestRes, recentCommentsRes] = await Promise.all([
+    // 오늘의 추천 명곡 후보: 활성·발행된 단곡(content_type='song' 또는 NULL) + 유효한 YouTube ID + 1h+ 논스톱 모음 제외
+    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND (p.content_type='song' OR p.content_type IS NULL) AND ${SINGLE_SQL} AND p.wr_youtube_id IS NOT NULL AND TRIM(p.wr_youtube_id) != '' ORDER BY p.wr_id ASC`).all(),
     env.DB.prepare('SELECT * FROM artists ORDER BY popularity DESC LIMIT 12').all(),
     env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.wr_hit DESC LIMIT 10`).all(),
     env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.era_decade IN ('1970s','1980s','1990s') ORDER BY p.wr_hit DESC LIMIT 10`).all(),
@@ -798,8 +868,12 @@ async function handleHome(env) {
     env.DB.prepare("SELECT wr_id, bo_table, wr_subject, wr_artist, ca_name, created_at FROM posts WHERE bo_table != 'music' AND status='active' AND wr_status='published' ORDER BY wr_id DESC LIMIT 5").all(),
     env.DB.prepare("SELECT keyword, COUNT(*) AS cnt FROM search_logs WHERE created_at >= datetime('now','-7 days') GROUP BY keyword ORDER BY cnt DESC, MAX(sl_id) DESC LIMIT 8").all(),
   ]);
+  const heroDate = kstDateKey();
+  const heroes = pickDailyHeroes(heroPoolRes.results || [], heroDate, HERO_COUNT);
   return json({
-    hero: heroRes || null,
+    hero: heroes[0] || null,
+    heroes,
+    hero_date: heroDate,
     artists: artistsRes.results || [],
     shelves: {
       popular: popularRes.results || [],
