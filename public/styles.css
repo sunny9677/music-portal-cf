@@ -1036,3 +1036,48 @@ a.pill-link:hover, a.pill-link:focus-visible { background: rgba(124, 58, 237, 0.
 html[data-view-mode="mobile"] .mypage-grid { grid-template-columns: minmax(0, 1fr); }
 html[data-view-mode="mobile"] .icon-picker { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 html[data-view-mode="mobile"] .member-profile-actions { margin-left: 0; width: 100%; }
+
+/* ============================================================
+   v5.0: 공유 버튼 11종 · 소셜 로그인/회원가입 4종 · 회원가입 봇 방지 UI
+   ============================================================ */
+.share-box { margin: 14px 0 4px; padding-top: 12px; border-top: 1px dashed var(--border); min-width: 0; }
+.share-title { display: block; font-size: 12.5px; font-weight: 800; color: var(--muted); margin-bottom: 8px; }
+.share-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 100%; }
+.share-list li { margin: 0; padding: 0; flex: 0 0 auto; line-height: 0; }
+.share-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0;
+  border: 0; border-radius: 9px; background: transparent; cursor: pointer; line-height: 0; color: inherit;
+  box-shadow: 0 1px 3px rgba(16, 21, 52, 0.14); transition: transform .12s ease, box-shadow .12s ease;
+}
+.share-btn:hover, .share-btn:focus-visible { transform: translateY(-1px); box-shadow: 0 3px 8px rgba(16, 21, 52, 0.24); outline: none; }
+.share-btn svg { display: block; width: 36px; height: 36px; border-radius: 9px; }
+@media (max-width: 720px) {
+  .share-list { gap: 7px; }
+  .share-btn, .share-btn svg { width: 34px; height: 34px; }
+}
+
+/* 소셜 로그인 / 회원가입 4종 */
+.social-login { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); }
+.social-divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; font-weight: 700; margin-bottom: 10px; white-space: nowrap; }
+.social-divider::before, .social-divider::after { content: ''; flex: 1 1 0; height: 1px; background: var(--border); min-width: 8px; }
+.social-btns { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
+.social-btn {
+  width: 46px; height: 46px; border-radius: 50%; border: 1px solid var(--border); padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; background: #fff;
+  box-shadow: 0 2px 6px rgba(16, 21, 52, 0.16); transition: transform .12s ease, box-shadow .12s ease;
+}
+.social-btn:hover, .social-btn:focus-visible { transform: translateY(-2px); box-shadow: 0 4px 10px rgba(16, 21, 52, 0.26); outline: none; }
+.social-btn svg { width: 24px; height: 24px; display: block; }
+.social-btn.social-kakao { background: #FEE500; border-color: #FEE500; }
+.social-btn.social-naver { background: #03C75A; border-color: #03C75A; }
+.social-btn.social-google { background: #fff; border-color: #dadce0; }
+.social-btn.social-facebook { background: #1877F2; border-color: #1877F2; }
+.social-note { text-align: center; font-size: 11.5px; color: var(--muted); margin: 8px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+
+/* 회원가입 봇 방지 — 허니팟 숨김 필드 · Turnstile */
+.hp-field { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; opacity: 0; pointer-events: none; }
+.turnstile-box { display: flex; justify-content: center; margin: 4px 0; min-height: 0; max-width: 100%; overflow: hidden; }
+@media (max-width: 520px) {
+  .social-btns { gap: 10px; }
+  .social-btn { width: 44px; height: 44px; }
+}

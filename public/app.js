@@ -49,6 +49,10 @@ const state = {
   user: null,
   lang: 'ko',
   settings: {},
+  auth: {},
+  regShownAt: 0,
+  turnstileToken: '',
+  turnstileWidgetId: null,
   rankTab: 'top10',
   adminTab: 'dashboard',
   blocked: new Set(),
@@ -928,7 +932,7 @@ async function renderHome() {
 
         <section class="panel"><div class="panel-head"><h2>지금 인기 있는 곡</h2><a class="more-link" href="/charts?tab=top200" data-link="/charts?tab=top200">차트 전체 →</a></div>${marqueeShelfHtml(data.shelves.popular)}</section>
         <section class="panel"><div class="panel-head"><h2>1970s ~ 1990s 레전드 명곡</h2><a class="more-link" href="/eras" data-link="/eras">시대관 →</a></div>${marqueeShelfHtml(data.shelves.retro)}</section>
-        <section class="panel"><div class="panel-head"><h2>댄스스포츠 연습곡 (왈츠·룸바·지터벅)</h2><a class="more-link" href="/discover?tab=tags&tag=${encodeURIComponent('댄스스포츠')}" data-link="/discover?tab=tags&tag=${encodeURIComponent('댄스스포츠')}">더 보기 →</a></div>${marqueeShelfHtml(data.shelves.dance)}</section>
+        <section class="panel"><div class="panel-head"><h2>🎬 영화음악 · 명작 OST</h2><a class="more-link" href="/charts?tab=genre&filter=Soundtrack%20%2F%20Instrumental" data-link="/charts?tab=genre&filter=Soundtrack%20%2F%20Instrumental">더 보기 →</a></div>${marqueeShelfHtml(data.shelves.movie_ost)}</section>
         <section class="panel"><div class="panel-head"><h2>국가별 · 글로벌 명곡</h2><a class="more-link" href="/discover?tab=trending" data-link="/discover?tab=trending">발견 →</a></div>${marqueeShelfHtml(data.shelves.global)}</section>
       </div>
 
@@ -1078,14 +1082,128 @@ async function renderMyMusic(params) {
   $('#newPlForm')?.addEventListener('submit', async (e) => { e.preventDefault(); await api('/api/playlists', { method: 'POST', body: JSON.stringify({ pl_title: $('#plTitle').value.trim() }) }); renderMyMusic(params); });
 }
 
-function renderLogin() {
+// =====================================================================
+// v5.0: 소셜 로그인 / 회원가입 아이콘 4종 (카카오 · 네이버 · 구글 · 페이스북)
+//   · OAuth 키가 설정된 provider는 /api/auth/oauth/:provider/start 로 이동
+//   · 미설정 provider는 「관리자 소셜 로그인 키 연동 전 — 곧 열려요」 안내(에러·500 없음)
+// =====================================================================
+const SOCIAL_LABELS = { kakao: '카카오', naver: '네이버', google: '구글', facebook: '페이스북' };
+const OAUTH_NOT_CONFIGURED_MSG = '관리자 소셜 로그인 키 연동 전 — 곧 열려요';
+const SOCIAL_PROVIDERS = ['kakao', 'naver', 'google', 'facebook'];
+
+function socialIconSvg(provider) {
+  if (provider === 'kakao') return `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#191919" d="M12 4.6c-3.9 0-7 2.4-7 5.4 0 1.9 1.2 3.5 3 4.5l-.7 2.1c-.1.3.2.5.5.3l2.5-1.7c.55.1 1.13.2 1.7.2 3.9 0 7-2.4 7-5.4s-3.1-5.4-7-5.4z"/></svg>`;
+  if (provider === 'naver') return `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M16.273 12.845 7.376 0H0v24h7.726V11.156L16.624 24H24V0h-7.727v12.845Z"/></svg>`;
+  if (provider === 'google') return `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
+  // facebook — 공식 소문자 f 마크
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M13.9 20.5v-7h2.35l.35-2.7h-2.7V9.06c0-.78.22-1.31 1.34-1.31h1.43V5.33c-.25-.03-1.1-.11-2.09-.11-2.07 0-3.48 1.26-3.48 3.58v2H8.75v2.7h2.35v7h2.8z"/></svg>`;
+}
+
+function socialButtonsHtml(mode) {
+  const verb = mode === 'register' ? '회원가입' : '로그인';
+  return SOCIAL_PROVIDERS.map((p) => `<button type="button" class="social-btn social-${p}" data-oauth="${p}" data-oauth-mode="${mode}" title="${SOCIAL_LABELS[p]}로 ${verb}" aria-label="${SOCIAL_LABELS[p]}로 ${verb}">${socialIconSvg(p)}</button>`).join('');
+}
+
+function oauthErrorMessage(errCode, provider) {
+  const label = SOCIAL_LABELS[provider] || '소셜';
+  if (errCode === 'not_configured') return `${label} 로그인: ${OAUTH_NOT_CONFIGURED_MSG}`;
+  if (errCode === 'denied') return `${label} 로그인을 취소했습니다.`;
+  if (errCode === 'state') return '로그인 요청이 만료되었습니다. 다시 시도해 주세요.';
+  if (errCode === 'inactive') return '이용이 정지되었거나 탈퇴한 계정입니다.';
+  return `${label} 로그인 처리 중 문제가 생겼습니다. 잠시 후 다시 시도해 주세요.`;
+}
+
+let turnstileScriptPromise = null;
+function loadTurnstileScript() {
+  if (window.turnstile) return Promise.resolve();
+  if (turnstileScriptPromise) return turnstileScriptPromise;
+  turnstileScriptPromise = new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    s.async = true; s.defer = true;
+    s.onload = () => resolve();
+    s.onerror = () => { turnstileScriptPromise = null; resolve(); };
+    document.head.appendChild(s);
+  });
+  return turnstileScriptPromise;
+}
+
+async function setupTurnstile() {
+  const box = $('#turnstileBox');
+  const siteKey = (state.auth && state.auth.turnstile_site_key) || '';
+  if (!box || !siteKey) { if (box) setVisible(box, false); return; }
+  setVisible(box, true);
+  await loadTurnstileScript();
+  if (!window.turnstile) return;
+  try {
+    state.turnstileWidgetId = window.turnstile.render(box, {
+      sitekey: siteKey,
+      theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+      callback: (t) => { state.turnstileToken = t; },
+      'expired-callback': () => { state.turnstileToken = ''; },
+      'error-callback': () => { state.turnstileToken = ''; },
+    });
+  } catch (e) { console.warn('turnstile render failed', e); }
+}
+
+function renderLogin(params) {
   // v4.9: 로그인/회원가입 + 아이디 찾기 · 비밀번호 찾기 (로그인 폼 바로 아래)
-  root().innerHTML = `<div class="two-col"><div class="panel"><h2>로그인</h2><form id="loginForm" class="stack-form"><label>아이디 <input id="loginId" name="mb_id" autocomplete="username" placeholder="아이디를 입력하세요" required/></label><label>비밀번호 <input id="loginPw" name="mb_password" type="password" autocomplete="current-password" placeholder="비밀번호를 입력하세요" required/></label><button class="btn btn-accent">로그인</button></form>
+  // v5.0: 소셜 로그인/회원가입 4종 + 회원가입 봇 방지(허니팟 · 제출 속도 · Turnstile)
+  const search = (params && typeof params.get === 'function') ? params : new URLSearchParams(location.search);
+  const oauthErr = search.get('oauth_error') || '';
+  const oauthProvider = search.get('provider') || '';
+  const oauthNotice = oauthErr ? oauthErrorMessage(oauthErr, oauthProvider) : '';
+  const regShownAt = Date.now();
+  state.regShownAt = regShownAt;
+  state.turnstileToken = '';
+  state.turnstileWidgetId = null;
+  root().innerHTML = `<div class="two-col"><div class="panel"><h2>로그인</h2><div id="oauthNotice" class="notice-box ${oauthNotice ? '' : 'hidden'}" role="status" ${oauthNotice ? '' : 'hidden'}>${esc(oauthNotice)}</div><form id="loginForm" class="stack-form"><label>아이디 <input id="loginId" name="mb_id" autocomplete="username" placeholder="아이디를 입력하세요" required/></label><label>비밀번호 <input id="loginPw" name="mb_password" type="password" autocomplete="current-password" placeholder="비밀번호를 입력하세요" required/></label><button class="btn btn-accent">로그인</button></form>
     <div class="auth-links"><button type="button" class="auth-link-btn" data-auth-view="find-id">아이디 찾기</button><span class="auth-sep">·</span><button type="button" class="auth-link-btn" data-auth-view="request-reset">비밀번호 찾기</button></div>
-    <div id="authHelper" class="auth-helper"></div></div><div class="panel"><h2>회원가입 (+100P)</h2><form id="regForm" class="stack-form"><label>아이디 <input id="regId" name="reg_id" autocomplete="username" placeholder="영문·숫자 아이디" required/></label><label>비밀번호 (8자 이상) <input id="regPw" name="reg_password" type="password" autocomplete="new-password" minlength="8" placeholder="8자 이상 비밀번호" required/></label><label>이름 <input id="regName" name="reg_name" autocomplete="name" placeholder="이름" required/></label><label>닉네임 <input id="regNick" name="reg_nick" autocomplete="nickname" placeholder="사이트에서 보여질 닉네임" required/></label><label>이메일 <input id="regEmail" name="reg_email" type="email" autocomplete="email" placeholder="name@example.com" required/></label><button class="btn btn-primary">가입하기</button></form></div></div>`;
+    <div id="authHelper" class="auth-helper"></div>
+    <div class="social-login" id="socialLoginBox">
+      <div class="social-divider"><span>또는 소셜 계정으로 간편 로그인</span></div>
+      <div class="social-btns" role="group" aria-label="소셜 로그인">${socialButtonsHtml('login')}</div>
+      <p class="social-note">카카오 · 네이버 · 구글 · 페이스북 계정으로 로그인하면 처음이라도 자동 가입됩니다 (+100P)</p>
+    </div></div><div class="panel"><h2>회원가입 (+100P)</h2><form id="regForm" class="stack-form"><label>아이디 <input id="regId" name="reg_id" autocomplete="username" placeholder="영문·숫자 아이디" required/></label><label>비밀번호 (8자 이상) <input id="regPw" name="reg_password" type="password" autocomplete="new-password" minlength="8" placeholder="8자 이상 비밀번호" required/></label><label>이름 <input id="regName" name="reg_name" autocomplete="name" placeholder="이름" required/></label><label>닉네임 <input id="regNick" name="reg_nick" autocomplete="nickname" placeholder="사이트에서 보여질 닉네임" required/></label><label>이메일 <input id="regEmail" name="reg_email" type="email" autocomplete="email" placeholder="name@example.com" required/></label><div class="hp-field" aria-hidden="true"><label for="regHp">웹사이트 주소 (빈칸으로 두세요)</label><input id="regHp" name="website" type="text" tabindex="-1" autocomplete="off" value=""/></div><div id="turnstileBox" class="turnstile-box hidden" hidden></div><button class="btn btn-primary" type="submit">가입하기</button></form>
+    <div class="social-login" id="socialRegisterBox">
+      <div class="social-divider"><span>또는 소셜 계정으로 간편 회원가입</span></div>
+      <div class="social-btns" role="group" aria-label="소셜 회원가입">${socialButtonsHtml('register')}</div>
+      <p class="social-note">소셜 계정으로 3초 만에 가입 — 별도 입력 없이 자동 회원가입됩니다</p>
+    </div></div></div>`;
   $('#loginForm').addEventListener('submit', async (e) => { e.preventDefault(); try { const d = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ mb_id: $('#loginId').value.trim(), mb_password: $('#loginPw').value }) }); state.user = d.user; updateNavAuth(); toast(d.daily_attendance ? `환영합니다! 출석 체크 +${d.daily_attendance}P` : '환영합니다!'); navigate('/'); } catch (err) { toast(err.message); const h = $('#authHelper'); if (h) h.innerHTML = `<div class="notice-box">${esc(err.message)}${/잠겼/.test(err.message) ? '<br/><button type="button" class="auth-link-btn" data-auth-view="request-reset">비밀번호 찾기</button>' : ''}</div>`; } });
-  $('#regForm').addEventListener('submit', async (e) => { e.preventDefault(); try { const d = await api('/api/auth/register', { method: 'POST', body: JSON.stringify({ mb_id: $('#regId').value.trim(), mb_password: $('#regPw').value, mb_name: $('#regName').value.trim(), mb_nick: $('#regNick').value.trim(), mb_email: $('#regEmail').value.trim() }) }); state.user = d.user; updateNavAuth(); toast('가입 완료 (+100P)'); navigate('/'); } catch (err) { toast(err.message); } });
+  $('#regForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const d = await api('/api/auth/register', { method: 'POST', body: JSON.stringify({
+        mb_id: $('#regId').value.trim(), mb_password: $('#regPw').value, mb_name: $('#regName').value.trim(), mb_nick: $('#regNick').value.trim(), mb_email: $('#regEmail').value.trim(),
+        hp_field: ($('#regHp') && $('#regHp').value) || '',
+        form_elapsed_ms: Date.now() - regShownAt,
+        turnstile_token: state.turnstileToken || '',
+      }) });
+      state.user = d.user; updateNavAuth(); toast('가입 완료 (+100P)'); navigate('/');
+    } catch (err) {
+      toast(err.message);
+      try { if (window.turnstile && state.turnstileWidgetId != null) { window.turnstile.reset(state.turnstileWidgetId); state.turnstileToken = ''; } } catch {}
+    }
+  });
   root().querySelectorAll('[data-auth-view]').forEach((b) => b.addEventListener('click', () => renderAuthHelper(b.dataset.authView)));
+  root().querySelectorAll('[data-oauth]').forEach((b) => b.addEventListener('click', () => {
+    const provider = b.dataset.oauth;
+    const label = SOCIAL_LABELS[provider] || provider;
+    const oauthMap = state.auth && state.auth.oauth;
+    const known = Boolean(oauthMap && Object.prototype.hasOwnProperty.call(oauthMap, provider));
+    if (known && !oauthMap[provider]) {
+      const msg = `${label} ${(state.auth && state.auth.oauth_not_configured_message) || OAUTH_NOT_CONFIGURED_MSG}`;
+      const box = $('#oauthNotice');
+      if (box) { box.textContent = msg; setVisible(box, true); }
+      toast(msg);
+      return;
+    }
+    // 설정된 provider(또는 설정 여부를 아직 모를 때) — 서버 /start 로 이동(미설정이면 서버가 안내 페이지로 보냄)
+    location.href = `/api/auth/oauth/${encodeURIComponent(provider)}/start?next=${encodeURIComponent('/')}`;
+  }));
+  if (oauthNotice) toast(oauthNotice);
+  setupTurnstile();
 }
 
 function renderAuthHelper(view) {
@@ -1435,7 +1553,7 @@ async function renderRoute() {
     else if (path.startsWith('/board/')) await renderBoard(path.replace('/board/', ''));
     else if (path.startsWith('/song/')) await renderSongDetail(Number(path.replace('/song/', '')));
     else if (path === '/my-music') await renderMyMusic(params);
-    else if (path === '/login') renderLogin();
+    else if (path === '/login' || path === '/register') renderLogin(params);
     else if (path === '/write') await renderWrite(params);
     else if (path === '/account') await renderAccount();
     else if (path === '/admin') await renderAdmin(params);
@@ -1657,7 +1775,7 @@ function resetHeaderHiddenClass() {
 (async function init() {
   const savedTheme = localStorage.getItem('mp_theme'); if (savedTheme) document.documentElement.dataset.theme = savedTheme;
   applyViewMode(getSavedViewMode());
-  try { const [me, st] = await Promise.all([api('/api/auth/me'), api('/api/settings')]); state.user = me.user; state.settings = st.settings || {}; if (state.settings.site_name) { const bn = $('#brandSiteName'); if (bn) bn.textContent = state.settings.site_name; } } catch { state.user = null; }
+  try { const [me, st] = await Promise.all([api('/api/auth/me'), api('/api/settings')]); state.user = me.user; state.settings = st.settings || {}; state.auth = st.auth || {}; if (state.settings.site_name) { const bn = $('#brandSiteName'); if (bn) bn.textContent = state.settings.site_name; } } catch { state.user = null; }
   applyRadioModeUi();
   updateNavAuth(); await renderRoute();
 })();
@@ -1990,6 +2108,7 @@ async function renderSongDetail(wrId) {
     <div class="story-box"><h3>${isArticle ? '본문' : '곡 이야기 · 배경 스토리'}</h3><p style="margin:0; white-space:pre-wrap;">${esc(p.story_text || p.wr_content || '등록된 내용이 없습니다.')}</p></div>
     ${p.listening_points ? `<div class="story-box"><h3>감상 포인트 · 추천 이유</h3><p style="margin:0; white-space:pre-wrap;">${esc(p.listening_points)}</p></div>` : ''}
     ${isArticle ? '' : `<div class="story-box"><h3>가사 검색 외부 연결 (저작권 보호)</h3><div class="lyrics-links"><a class="ext-link" href="https://search.naver.com/search.naver?query=${qLyrics}" target="_blank" rel="noopener noreferrer">네이버 가사 검색 ↗</a><a class="ext-link" href="https://www.google.com/search?q=${qLyrics}" target="_blank" rel="noopener noreferrer">Google 가사 검색 ↗</a><a class="ext-link" href="https://genius.com/search?q=${qGenius}" target="_blank" rel="noopener noreferrer">Genius (해외 곡) ↗</a></div></div>`}${blkClose}
+    ${shareBarHtml(p)}
   </div>
   <div class="panel"><h2>댓글 (${data.comments.length})</h2>${data.comments.map((c) => { const canDel = Boolean(state.user && (state.user.mb_id === c.mb_id || state.user.mb_level >= 10)); return `<div class="comment-item"><div class="comment-head"><span>${memberTriggerHtml({ mb_id: c.mb_id, mb_nick: c.mb_nick || c.mb_id, mb_icon: c.mb_icon, mb_level: c.mb_level || 1 })} · ${esc(c.created_at)}</span><span class="detail-owner-actions">${state.user && state.user.mb_id !== c.mb_id ? `<button type="button" class="btn" data-report-cmt="${c.co_id}">신고</button>` : ''}${canDel ? `<button type="button" class="btn btn-danger" data-del-cmt="${c.co_id}">삭제</button>` : ''}</span></div><div>${esc(c.co_content)}</div></div>`; }).join('') || '<p style="color:var(--muted);">첫 댓글을 남겨보세요.</p>'}<form id="commentForm" class="stack-form" style="margin-top:12px;"><textarea id="commentInput" rows="3" placeholder="로그인 후 댓글 작성 (+5P)"></textarea><button type="submit" class="btn btn-accent">댓글 등록</button></form></div>
   ${data.related?.length ? `<div class="panel"><h2>비슷한 추천 곡</h2><div class="card-grid">${data.related.map(songCardHtml).join('')}</div></div>` : ''}</div>`;
@@ -2002,6 +2121,7 @@ async function renderSongDetail(wrId) {
   root().querySelectorAll('[data-report-cmt]').forEach((b) => b.addEventListener('click', async () => { const reason = prompt('댓글 신고 사유를 적어 주세요'); if (!reason || !reason.trim()) return; try { const r = await api('/api/reports', { method: 'POST', body: JSON.stringify({ target_type: 'comment', target_id: Number(b.dataset.reportCmt), reason: reason.trim().slice(0, 60), detail: reason.trim() }) }); toast(r.duplicated ? '이미 신고 접수된 댓글입니다.' : '댓글 신고가 접수되었습니다.'); } catch (err) { toast(err.message); } }));
   root().querySelectorAll('[data-del-cmt]').forEach((b) => b.addEventListener('click', async () => { await api(`/api/comments/${b.dataset.delCmt}`, { method: 'DELETE' }); renderSongDetail(wrId); }));
   root().querySelectorAll('[data-block-toggle]').forEach((b) => b.addEventListener('click', () => toggleMemberBlock(b.dataset.blockToggle, b.dataset.blockNick || b.dataset.blockToggle, false)));
+  bindShareBar(p);
   $('#commentForm').addEventListener('submit', async (e) => { e.preventDefault(); if (!state.user) { navigate('/login'); return; } const c = $('#commentInput').value.trim(); if (!c) return; try { await api(`/api/posts/${wrId}/comments`, { method: 'POST', body: JSON.stringify({ co_content: c }) }); toast('댓글 등록 (+5P)'); renderSongDetail(wrId); } catch (err) { toast(err.message); } });
 }
 
@@ -2333,6 +2453,146 @@ function renderSitemap() {
   root().innerHTML = `<div class="panel detail-layout sitemap-page"><h1>사이트맵</h1><p class="sitemap-lead">OMP(Open Music Platform)의 주요 메뉴와 게시판을 한눈에 정리했습니다.</p>${groups.map(sec).join('')}<p class="sitemap-xml-note">검색엔진용 사이트맵: <a href="/sitemap.xml" target="_blank" rel="noopener">/sitemap.xml</a></p></div>`;
 }
 
+// =====================================================================
+// v5.0: 공유 버튼 11종 (oob.kr 동일 구성)
+//   카카오톡 · 네이버밴드 · 네이버 · 페이스북 · X(트위터) · 텀블러 · 핀터레스트 · 스레드 · 텔레그램 · 라인 · 링크 복사
+//   · 각 버튼 = 플랫폼 실제 아이콘 인라인 SVG(외부 이미지 0) + 실제 공유 주소
+//   · 카카오톡: JS SDK 키(KAKAO_JS_KEY) 설정 시 SDK 공유, 미설정 시 모바일 공유/링크 복사 폴백 + 안내 토스트
+//   · 링크 복사: "주소가 복사되었습니다." 토스트
+// =====================================================================
+const SHARE_TILE = {
+  kakao: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#FEE500"/><path fill="#191919" d="M12 5.1c-3.7 0-6.7 2.3-6.7 5.1 0 1.8 1.1 3.3 2.9 4.2l-.7 2c-.1.3.2.6.5.4l2.4-1.6c.5.1 1.1.15 1.6.15 3.7 0 6.7-2.3 6.7-5.1s-3-5.1-6.7-5.1z"/></svg>`,
+  band: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#00C73C"/><path fill="#fff" d="M6.6 4.4h3.1v5.1c.9-1 2.1-1.6 3.6-1.6 2.9 0 5 2.2 5 5.4s-2.1 5.4-5 5.4c-1.5 0-2.7-.6-3.6-1.6v1.4H6.6V4.4zm5.9 7.1c-1.5 0-2.8 1.1-2.8 2.6s1.3 2.6 2.8 2.6 2.8-1.1 2.8-2.6-1.3-2.6-2.8-2.6z"/></svg>`,
+  naver: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#03C75A"/><path fill="#fff" transform="translate(4.55 4.55) scale(0.62)" d="M16.273 12.845 7.376 0H0v24h7.726V11.156L16.624 24H24V0h-7.727v12.845Z"/></svg>`,
+  facebook: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#1877F2"/><path fill="#fff" d="M13.9 20.5v-7h2.35l.35-2.7h-2.7V9.06c0-.78.22-1.31 1.34-1.31h1.43V5.33c-.25-.03-1.1-.11-2.09-.11-2.07 0-3.48 1.26-3.48 3.58v2H8.75v2.7h2.35v7h2.8z"/></svg>`,
+  x: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#0F1419"/><path fill="#fff" transform="translate(5.2 5.2) scale(0.5667)" d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>`,
+  tumblr: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#36465D"/><path fill="#fff" transform="translate(4.8 4.2) scale(0.64)" d="M14.563 24c-5.093 0-7.031-3.756-7.031-6.411V9.747H5.116V6.648c3.63-1.313 4.512-4.596 4.71-6.469C9.84.051 9.941 0 9.999 0h3.517v6.114h4.801v3.633h-4.82v7.47c.016 1.001.375 2.371 2.207 2.371h.09c.631-.02 1.486-.205 1.936-.419l1.156 3.425c-.436.636-2.4 1.374-4.156 1.404h-.178l.011.002z"/></svg>`,
+  pinterest: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#E60023"/><path fill="#fff" transform="translate(3.3 3.3) scale(0.725)" d="M12.017 0C5.396 0 .029 5.367.029 11.987c0 5.079 3.158 9.417 7.618 11.162-.105-.949-.199-2.403.041-3.439.219-.937 1.406-5.957 1.406-5.957s-.359-.72-.359-1.781c0-1.663.967-2.911 2.168-2.911 1.024 0 1.518.769 1.518 1.688 0 1.029-.653 2.567-.992 3.992-.285 1.193.6 2.165 1.775 2.165 2.128 0 3.768-2.245 3.768-5.487 0-2.861-2.063-4.869-5.008-4.869-3.41 0-5.409 2.562-5.409 5.199 0 1.033.394 2.143.889 2.741.099.12.112.225.085.345-.09.375-.293 1.199-.334 1.363-.053.225-.172.271-.401.165-1.495-.69-2.433-2.878-2.433-4.646 0-3.776 2.748-7.252 7.92-7.252 4.158 0 7.392 2.967 7.392 6.923 0 4.135-2.607 7.462-6.233 7.462-1.214 0-2.354-.629-2.758-1.379l-.749 2.848c-.269 1.045-1.004 2.352-1.498 3.146 1.123.345 2.306.535 3.55.535 6.607 0 11.985-5.365 11.985-11.987C23.97 5.39 18.592.026 11.985.026L12.017 0z"/></svg>`,
+  threads: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#101014"/><path fill="#fff" transform="translate(4.2 4.2) scale(0.65)" d="M12.186 24h-.007c-3.581-.024-6.334-1.205-8.184-3.509C2.35 18.44 1.5 15.586 1.472 12.01v-.017c.03-3.579.879-6.43 2.525-8.482C5.845 1.205 8.6.024 12.18 0h.014c2.746.02 5.043.725 6.826 2.098 1.677 1.29 2.858 3.13 3.509 5.467l-2.04.569c-1.104-3.96-3.898-5.984-8.304-6.015-2.91.022-5.11.936-6.54 2.717C4.307 6.504 3.616 8.914 3.589 12c.027 3.086.718 5.496 2.057 7.164 1.43 1.783 3.631 2.698 6.54 2.717 2.623-.02 4.358-.631 5.8-2.045 1.647-1.613 1.618-3.593 1.09-4.798-.31-.71-.873-1.3-1.634-1.75-.192 1.352-.622 2.446-1.284 3.272-.886 1.102-2.14 1.704-3.73 1.79-1.202.065-2.361-.218-3.259-.801-1.063-.689-1.685-1.74-1.752-2.964-.065-1.19.408-2.285 1.33-3.082.88-.76 2.119-1.207 3.583-1.291a13.853 13.853 0 0 1 3.02.142c-.126-.742-.375-1.332-.75-1.757-.513-.586-1.308-.883-2.359-.89h-.029c-.844 0-1.992.232-2.721 1.32L7.734 7.847c.98-1.454 2.568-2.256 4.478-2.256h.044c3.194.02 5.097 1.975 5.287 5.388.108.046.216.094.321.142 1.49.7 2.58 1.761 3.154 3.07.797 1.82.871 4.79-1.548 7.158-1.85 1.81-4.094 2.628-7.277 2.65Zm1.003-11.69c-.242 0-.487.007-.739.021-1.836.103-2.98.946-2.916 2.143.067 1.256 1.452 1.839 2.784 1.767 1.224-.065 2.818-.543 3.086-3.71a10.5 10.5 0 0 0-2.215-.221z"/></svg>`,
+  telegram: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#26A5E4"/><path fill="#fff" transform="translate(4.5 4.5) scale(0.625)" d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg>`,
+  line: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#F7F7F7"/><rect x="0.5" y="0.5" width="23" height="23" rx="5.5" fill="none" stroke="#c9c9c9"/><path fill="#06C755" transform="translate(2.1 2.1) scale(0.825)" d="M19.365 9.863c.349 0 .63.285.63.631 0 .345-.281.63-.63.63H17.61v1.125h1.755c.349 0 .63.283.63.63 0 .344-.281.629-.63.629h-2.386c-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63h2.386c.346 0 .627.285.627.63 0 .349-.281.63-.63.63H17.61v1.125h1.755zm-3.855 3.016c0 .27-.174.51-.432.596-.064.021-.133.031-.199.031-.211 0-.391-.09-.51-.25l-2.443-3.317v2.94c0 .344-.279.629-.631.629-.346 0-.626-.285-.626-.629V8.108c0-.27.173-.51.43-.595.06-.023.136-.033.194-.033.195 0 .375.104.495.254l2.462 3.33V8.108c0-.345.282-.63.63-.63.345 0 .63.285.63.63v4.771zm-5.741 0c0 .344-.282.629-.631.629-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63.346 0 .628.285.628.63v4.771zm-2.466.629H4.917c-.345 0-.63-.285-.63-.629V8.108c0-.345.285-.63.63-.63.348 0 .63.285.63.63v4.141h1.756c.348 0 .629.283.629.63 0 .344-.282.629-.629.629M24 10.314C24 4.943 18.615.572 12 .572S0 4.943 0 10.314c0 4.811 4.27 8.842 10.035 9.608.391.082.923.258 1.058.59.12.301.079.766.038 1.08l-.164 1.02c-.045.301-.24 1.186 1.049.645 1.291-.539 6.916-4.078 9.436-6.975C23.176 14.393 24 12.458 24 10.314"/></svg>`,
+  copy: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#64748B"/><path d="M9.7 14.3l4.6-4.6M8.2 11.9l-1.6 1.6a2.7 2.7 0 003.8 3.8l1.6-1.6M15.8 12.1l1.6-1.6a2.7 2.7 0 00-3.8-3.8l-1.6 1.6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+};
+
+function shareBarHtml(p) {
+  const title = p.wr_subject || 'OMP';
+  const url = `${location.origin}/song/${p.wr_id}`;
+  const u = encodeURIComponent(url);
+  const t = encodeURIComponent(title);
+  const img = validYtId(p.wr_youtube_id) ? ytThumb(p.wr_youtube_id) : `${location.origin}/images/omp-favicon-192.png`;
+  const desc = String(p.story_text || p.wr_content || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const body = encodeURIComponent(`${title}\n${url}`);
+  const links = [
+    { id: 'kakao', label: '카카오톡으로 보내기' },
+    { id: 'band', label: '네이버밴드로 보내기', href: `https://band.us/plugin/share?body=${body}&route=${u}`, popup: '410,540' },
+    { id: 'naver', label: '네이버로 보내기', href: `https://share.naver.com/web/shareView?url=${u}&title=${t}`, popup: '500,560' },
+    { id: 'facebook', label: '페이스북으로 보내기', href: `https://www.facebook.com/sharer/sharer.php?u=${u}`, popup: '600,400' },
+    { id: 'x', label: 'X(트위터)로 보내기', href: `https://twitter.com/intent/tweet?url=${u}&text=${t}`, popup: '600,400' },
+    { id: 'tumblr', label: '텀블러로 보내기', href: `https://www.tumblr.com/widgets/share/tool?canonicalUrl=${u}&title=${t}`, popup: '540,600' },
+    { id: 'pinterest', label: '핀터레스트로 보내기', href: `https://www.pinterest.com/pin/create/button/?url=${u}&media=${encodeURIComponent(img)}&description=${t}`, popup: '800,500' },
+    { id: 'threads', label: '스레드로 보내기', href: `https://www.threads.net/intent/post?text=${body}`, popup: '600,600' },
+    { id: 'telegram', label: '텔레그램으로 보내기', href: `https://t.me/share/url?url=${u}&text=${t}`, popup: '600,500' },
+    { id: 'line', label: '라인으로 보내기', href: `https://social-plugins.line.me/lineit/share?url=${u}`, popup: '560,600' },
+    { id: 'copy', label: '링크 복사' },
+  ];
+  const items = links.map((s) => {
+    const svg = SHARE_TILE[s.id] || '';
+    if (s.id === 'kakao' || s.id === 'copy') {
+      return `<li><button type="button" class="share-btn share-${s.id}" data-share-service="${s.id}" title="${s.label}" aria-label="${s.label}">${svg}</button></li>`;
+    }
+    return `<li><a class="share-btn share-${s.id}" href="${esc(s.href)}" target="_blank" rel="noopener noreferrer" data-share-service="${s.id}" data-popup="${s.popup}" title="${s.label}" aria-label="${s.label}">${svg}</a></li>`;
+  }).join('');
+  return `<div class="share-box" id="shareBox" data-share-url="${esc(url)}" data-share-title="${esc(title)}" data-share-desc="${esc(desc)}" data-share-img="${esc(img)}">
+    <span class="share-title">공유하기</span>
+    <ul class="share-list" id="shareList" aria-label="공유 버튼 11종">${items}</ul>
+  </div>`;
+}
+
+let kakaoSdkPromise = null;
+function ensureKakaoSdk() {
+  if (window.Kakao && window.Kakao.Share) return Promise.resolve();
+  if (kakaoSdkPromise) return kakaoSdkPromise;
+  kakaoSdkPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://t1.kakaocdn.net/kakao_js_sdk/2.7.4/kakao.min.js';
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => { kakaoSdkPromise = null; reject(new Error('kakao sdk load failed')); };
+    document.head.appendChild(s);
+  });
+  return kakaoSdkPromise;
+}
+
+async function copyShareUrl(url) {
+  try {
+    if (navigator.clipboard && window.isSecureContext !== false) { await navigator.clipboard.writeText(url); return true; }
+  } catch (e) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = url; ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed'; ta.style.left = '-9999px'; ta.style.top = '0';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, url.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch (e) { return false; }
+}
+
+async function shareKakao(url, title, desc, img) {
+  const key = (state.auth && state.auth.kakao_js_key) || '';
+  if (key) {
+    try {
+      await ensureKakaoSdk();
+      if (window.Kakao) {
+        if (typeof window.Kakao.isInitialized === 'function' && !window.Kakao.isInitialized()) window.Kakao.init(key);
+        if (window.Kakao.Share && typeof window.Kakao.Share.sendDefault === 'function') {
+          window.Kakao.Share.sendDefault({
+            objectType: 'feed',
+            content: { title, description: desc || title, imageUrl: img, link: { mobileWebUrl: url, webUrl: url } },
+            buttons: [{ title: 'OMP에서 듣기', link: { mobileWebUrl: url, webUrl: url } }],
+          });
+          return;
+        }
+      }
+    } catch (e) { console.warn('kakao share error', e); }
+  }
+  // JS SDK 키 미설정/실패 → 모바일이면 기기 공유 시트, 아니면 링크 복사 + 안내 토스트
+  if (isMobileViewportNow() && typeof navigator.share === 'function') {
+    try { await navigator.share({ title, text: desc || title, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  await copyShareUrl(url);
+  toast('카카오톡 공유 키 연동 전 — 주소를 복사했어요. 카카오톡에 붙여넣어 보내세요.');
+}
+
+function bindShareBar(p) {
+  const bar = $('#shareList');
+  if (!bar) return;
+  const box = $('#shareBox');
+  const url = (box && box.dataset.shareUrl) || `${location.origin}/song/${p.wr_id}`;
+  const title = (box && box.dataset.shareTitle) || p.wr_subject || 'OMP';
+  const desc = (box && box.dataset.shareDesc) || '';
+  const img = (box && box.dataset.shareImg) || '';
+  bar.querySelectorAll('a[data-popup]').forEach((a) => {
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      const [w, h] = String(a.dataset.popup || '600,500').split(',').map(Number);
+      const left = Math.max(0, Math.round(((window.screenX || 0) + ((window.outerWidth || 1024) - w) / 2)));
+      const top = Math.max(0, Math.round(((window.screenY || 0) + ((window.outerHeight || 768) - h) / 2)));
+      const win = window.open(a.href, `ompShare_${a.dataset.shareService}`, `popup=yes,width=${w},height=${h},left=${left},top=${top}`);
+      if (!win) window.open(a.href, '_blank', 'noopener,noreferrer');
+    });
+  });
+  const kakao = bar.querySelector('[data-share-service="kakao"]');
+  if (kakao) kakao.addEventListener('click', (e) => { e.preventDefault(); shareKakao(url, title, desc, img); });
+  const copy = bar.querySelector('[data-share-service="copy"]');
+  if (copy) copy.addEventListener('click', async (e) => {
+    e.preventDefault();
+    const ok = await copyShareUrl(url);
+    if (!ok) { try { window.prompt('주소를 복사해 주세요', url); } catch {} }
+    toast('주소가 복사되었습니다.');
+  });
+}
+
 // --- 라우터 (새 허브 4개 추가 + 상단 메뉴 활성 표시) --------------------------
 
 async function renderRoute() {
@@ -2356,7 +2616,7 @@ async function renderRoute() {
     else if (path === '/reset-password') renderResetPassword(params);
     else if (path === '/my-music') await renderMyMusic(params);
     else if (path === '/messages') await renderMessages(params);
-    else if (path === '/login') renderLogin();
+    else if (path === '/login' || path === '/register') renderLogin(params);
     else if (path === '/write') await renderWrite(params);
     else if (path === '/account') await renderAccount();
     else if (path === '/admin') await renderAdmin(params);
