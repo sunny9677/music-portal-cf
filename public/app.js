@@ -1101,7 +1101,11 @@ function socialIconSvg(provider) {
 
 function socialButtonsHtml(mode) {
   const verb = mode === 'register' ? '회원가입' : '로그인';
-  return SOCIAL_PROVIDERS.map((p) => `<button type="button" class="social-btn social-${p}" data-oauth="${p}" data-oauth-mode="${mode}" title="${SOCIAL_LABELS[p]}로 ${verb}" aria-label="${SOCIAL_LABELS[p]}로 ${verb}">${socialIconSvg(p)}</button>`).join('');
+  return SOCIAL_PROVIDERS.map((p) => {
+    const label = SOCIAL_LABELS[p];
+    const josa = p === 'facebook' ? '으로' : '로'; // 페이스북으로 · 카카오로 · 네이버로 · 구글로
+    return `<button type="button" class="social-btn social-${p}" data-oauth="${p}" data-oauth-mode="${mode}" title="${label}${josa} ${verb}" aria-label="${label}${josa} ${verb}">${socialIconSvg(p)}</button>`;
+  }).join('');
 }
 
 function oauthErrorMessage(errCode, provider) {
