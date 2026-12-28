@@ -15,7 +15,7 @@
  *   · D1 스키마는 ensureSchema() 가 요청 시 1회 멱등(idempotent) 적용 — 기존 데이터 무손실
  */
 
-const APP_VERSION = '5.0';
+const APP_VERSION = '5.1';
 const SESSION_COOKIE = 'mp_session';
 const SESSION_DAYS = 7;
 const PBKDF2_ITERATIONS = 100000;
@@ -27,6 +27,39 @@ const POINT_LIKE_RECEIVED = 2;
 const LOGIN_MAX_FAILS = 5;
 const LOGIN_LOCK_MINUTES = 15;
 const RESET_TOKEN_MINUTES = 30;
+
+// v5.1: 장비샵 · 방문 통계 · 배너 · 보안 상수
+const VISITOR_COOKIE = 'mp_vid';
+const SHOP_DISCLOSURE = '이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.';
+const SHOP_PRICE_NOTICE = '가격·재고는 확인 시점 기준이며 변동될 수 있습니다.';
+const SHOP_CATEGORY_LABELS = {
+  headphones: '🎧 헤드폰/이어폰',
+  speakers: '🔊 블루투스 스피커',
+  player: '💿 턴테이블/CD',
+  microphones: '🎙️ USB 마이크',
+};
+// v5.1: /shop 음악 장비 제휴샵 8종 시드 (쿠팡 파트너스 AF5728702 · 302+lptag 검증 완료 2026-12-29)
+const SHOP_SEED = [
+  { slug: 'qcy-h3s', category: 'headphones', name: 'QCY H3S 무선 블루투스 헤드폰 + 이어폰 파우치*1, 스카이 그레이', price: 50900, price_note: '정가 56,560원 · 쿠폰 할인 있음 (3개월 최저 38,290원)', rating: 4.7, review_count: 805, delivery: '로켓배송', affiliate_url: 'https://link.coupang.com/a/jQ6WiLjZDM', image_url: '/shop/01_qcy_h3s.jpg', tagline: '3만원대 ANC 헤드폰 — 최대 102시간 배터리로 출퇴근·작업용 음악 감상에 가성비 끝판', order: 1 },
+  { slug: 'sky-fit-h2', category: 'headphones', name: 'SKY 스카이 핏 H2 C타입 블루투스 5.4 무선 헤드셋, 블랙 | IM-H2', price: 24990, price_note: '정가 83,990원 · 카드사 할인 표기 (3개월 최저 19,990원)', rating: 4.7, review_count: 5498, delivery: '로켓배송', affiliate_url: 'https://link.coupang.com/a/jQ7lfD4U0a', image_url: '/shop/02_sky_h2.jpg', tagline: '2만원대에 리뷰 5,498개 — 출퇴근·운동용으로 가장 많이 팔린 가성비 무선 헤드셋', order: 2 },
+  { slug: 'jbl-flip7', category: 'speakers', name: '제이비엘 휴대용 캠핑 무선 블루투스 스피커, 퍼플, FLIP7', price: 139900, price_note: '관측 평균 137,553원 · 역대 최저 127,600원', rating: 4.8, review_count: 821, delivery: '쿠팡 배송', affiliate_url: 'https://link.coupang.com/a/jQ60q5tcHc', image_url: '/shop/03_jbl_flip7.png', tagline: 'IP68 방수·35W 사운드(최대 16시간) — 카페·캠핑 어디서나 들고 다니는 JBL 베스트셀러', order: 3 },
+  { slug: 'jbl-charge6', category: 'speakers', name: '제이비엘 휴대용 캠핑용 블루투스 스피커, JBLCHARGE6 | 블랙', price: 189100, price_note: '정가 199,000원 · 쿠폰 할인 (3개월 최저 189,000원)', rating: 4.8, review_count: 3228, delivery: '판매자배송', affiliate_url: 'https://link.coupang.com/a/jQ7fkq0kXA', image_url: '/shop/04_jbl_charge6.png', tagline: '40W·최대 28시간 재생(보조배터리 겸용) — 거실·사무실에 두기 좋은 JBL 대형 포터블', order: 4 },
+  { slug: 'at-lp60x', category: 'player', name: '오디오테크니카 자동 벨트 드라이브 턴테이블, AT-LP60X(건메탈), 건메탈', price: 182590, price_note: '건메탈 옵션·로켓배송 (같은 상품 단일 색상 옵션은 189,780원 판매자배송)', rating: 4.8, review_count: 548, delivery: '로켓배송', affiliate_url: 'https://link.coupang.com/a/jQ6zTH0J7A', image_url: '/shop/05_at_lp60x.png', tagline: 'LP 입문의 표준 — 버튼 한 번으로 자동 재생되는 감성 인테리어 턴테이블', order: 5 },
+  { slug: 'britz-bz-ym10', category: 'player', name: '브리츠 CD플레이어 휴대용 라디오 블루투스 스피커, BZ-YM10, 아이보리', price: 68310, price_note: '정가 99,000원 (30% 할인) · 3개월 최저 57,340원', rating: 4.7, review_count: 647, delivery: '로켓배송', affiliate_url: 'https://link.coupang.com/a/jQ7bEEzuJE', image_url: '/shop/06_britz_ym10.jpg', tagline: '톤암 디자인으로 LP 감성을 살린 CD 플레이어 — 라디오·블루투스 스피커까지 올인원', order: 6 },
+  { slug: 'maono-dgm20', category: 'microphones', name: '마오노 원터치 노이즈캔슬링 USB 콘덴서 방송용 녹음용 게이밍 마이크, 화이트 | DGM20', price: 36800, price_note: '정가 54,900원 · 쿠폰 할인가 (3개월 최저 31,520원)', rating: 4.7, review_count: 1981, delivery: '로켓배송', affiliate_url: 'https://link.coupang.com/a/jQ7hzzzE0i', image_url: '/shop/07_maono_dgm20_white.jpg', tagline: '원터치 노이즈캔슬링·USB 플러그앤플레이 — 홈레코딩·유튜브 입문용 가성비 마이크', order: 7 },
+  { slug: 'fifine-k688ct', category: 'microphones', name: '피파인 USB XLR 다이나믹 마이크 세트 K688CT, 검정 (마이크암 포함)', price: 88880, price_note: '정가 119,000원 · 쿠폰 할인 (3개월 최저 88,880원)', rating: 4.7, review_count: 191, delivery: '로켓배송', affiliate_url: 'https://link.coupang.com/a/jQ67rzcLMy', image_url: '/shop/08_fifine_k688.jpg', tagline: 'USB·XLR 겸용 다이내믹 마이크+암 세트 — 방 소음에 강해 보컬·유튜브 녹음에 안성맞춤', order: 8 },
+];
+// v5.1: 상단 내비게이션 메뉴 기본값 (site_settings.nav_menu JSON · 관리자 게시판·메뉴 탭에서 편집)
+const DEFAULT_NAV_MENU = [
+  { id: 'artists', label: '아티스트', href: '/artists', visible: true, order: 1 },
+  { id: 'genres', label: '장르관', href: '/genres', visible: true, order: 2 },
+  { id: 'eras', label: '시대관', href: '/eras', visible: true, order: 3 },
+  { id: 'collections', label: '컬렉션', href: '/collections', visible: true, order: 4 },
+  { id: 'charts', label: '차트관', href: '/charts', visible: true, order: 5 },
+  { id: 'magazine', label: '매거진', href: '/board/news', visible: true, order: 6 },
+  { id: 'discover', label: '발견', href: '/discover', visible: true, order: 7 },
+  { id: 'shop', label: '장비샵', href: '/shop', visible: false, order: 8 },
+];
 
 // v4.9: 회원 아이콘 16종 (외부 이미지 의존 0 — 이모지 기반 크리스프 아이콘)
 const MEMBER_ICONS = ['music', 'headphones', 'vinyl', 'mic', 'guitar', 'piano', 'melody', 'star', 'cat', 'dog', 'coffee', 'moon', 'drum', 'saxophone', 'cassette', 'fire'];
@@ -63,8 +96,17 @@ const SECURITY_HEADERS = {
     "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://t1.kakaocdn.net; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.ytimg.com https://img.youtube.com https://t1.kakaocdn.net data:; frame-src https://www.youtube.com https://www.youtube-nocookie.com https://challenges.cloudflare.com https://*.kakao.com; connect-src 'self' https://challenges.cloudflare.com https://*.kakao.com; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
 };
 
+// v5.1: 익명 GET 공개 API 만 에지 캐시 (로그인/회원별·관리자·인증 응답은 절대 캐시 금지)
+const CACHEABLE_API = new Set(['/api/home', '/api/genres', '/api/eras', '/api/collections', '/api/artists', '/api/shop', '/api/boards']);
+const EDGE_CACHE_CONTROL = 'public, s-maxage=30, stale-while-revalidate=120';
+
+function isAnonymousApiRequest(request) {
+  const c = request.headers.get('Cookie') || '';
+  return !/(?:^|;\s*)mp_session=/.test(c);
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname } = url;
     const method = request.method.toUpperCase();
@@ -86,9 +128,42 @@ export default {
 
       // API routes
       if (pathname.startsWith('/api/')) {
-        // v4.9: D1 스키마 멱등 마이그레이션 (인스턴스(DB)당 1회 — CREATE IF NOT EXISTS / 누락 컬럼만 추가)
+        // v4.9: D1 스키마 멱등 마이그레이션 — v5.1: schema_version 경량 체크 1회로 단축
         try { await ensureSchema(env); } catch (e) { console.error('ensureSchema failed:', e); }
-        return handleApi(request, env, url, pathname, method);
+
+        // v5.1: 익명 GET 공개 API 에지 캐시 (Cache API + Cache-Control: public, s-maxage=30, stale-while-revalidate=120)
+        if (method === 'GET' && CACHEABLE_API.has(pathname) && isAnonymousApiRequest(request)) {
+          try {
+            if (typeof caches !== 'undefined' && caches.default) {
+              const cacheKey = new Request(url.toString(), { method: 'GET' });
+              const hit = await caches.default.match(cacheKey);
+              if (hit) {
+                const hitRes = new Response(hit.body, hit);
+                hitRes.headers.set('X-OMP-Cache', 'HIT');
+                return hitRes;
+              }
+              const res = await handleApi(request, env, url, pathname, method, ctx);
+              if (res.status === 200) {
+                const out = new Response(res.body, res);
+                out.headers.set('Cache-Control', EDGE_CACHE_CONTROL);
+                out.headers.set('X-OMP-Cache', 'MISS');
+                if (ctx && typeof ctx.waitUntil === 'function') {
+                  ctx.waitUntil(caches.default.put(cacheKey, out.clone()).catch(() => {}));
+                }
+                return out;
+              }
+              return res;
+            }
+          } catch (e) { console.error('edge cache:', e); }
+          const res = await handleApi(request, env, url, pathname, method, ctx);
+          if (res.status === 200) {
+            const out = new Response(res.body, res);
+            out.headers.set('Cache-Control', EDGE_CACHE_CONTROL);
+            return out;
+          }
+          return res;
+        }
+        return handleApi(request, env, url, pathname, method, ctx);
       }
 
       // SPA HTML routes with dynamic OG / Twitter / JSON-LD injection
@@ -118,6 +193,13 @@ function ensureSchema(env) {
   let p = schemaPromises.get(db);
   if (!p) {
     p = (async () => {
+      // v5.1 성능: 스키마 버전이 최신이면 경량 SELECT 1회로 즉시 종료
+      //   → 콜드 스타트(isolate 재시작)마다 DDL·ALTER 수십 개를 직렬 실행하던 병목 제거
+      try {
+        const ver = await db.prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'schema_version'").first();
+        if (ver && Number(ver.setting_value) >= 51) return;
+      } catch (e) { /* site_settings 미존재(신규 DB) → 아래 전체 적용 */ }
+
       const ddl = [
         `CREATE TABLE IF NOT EXISTS password_reset_tokens (
           prt_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -195,38 +277,141 @@ function ensureSchema(env) {
           created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )`,
         `CREATE INDEX IF NOT EXISTS idx_signup_attempts_ip ON signup_attempts(ip, created_at)`,
+        // v5.1: 장비샵 · 방문 통계 · 배너/팝업 · IP 차단 (무손실 신규 테이블)
+        `CREATE TABLE IF NOT EXISTS site_settings (
+          setting_key TEXT PRIMARY KEY,
+          setting_value TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE TABLE IF NOT EXISTS shop_items (
+          si_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          si_slug TEXT NOT NULL UNIQUE,
+          category TEXT NOT NULL DEFAULT 'headphones',
+          category_label TEXT NOT NULL DEFAULT '',
+          name TEXT NOT NULL,
+          price INTEGER NOT NULL DEFAULT 0,
+          price_note TEXT NOT NULL DEFAULT '',
+          rating REAL NOT NULL DEFAULT 0,
+          review_count INTEGER NOT NULL DEFAULT 0,
+          delivery TEXT NOT NULL DEFAULT '',
+          affiliate_url TEXT NOT NULL,
+          image_url TEXT NOT NULL DEFAULT '',
+          tagline TEXT NOT NULL DEFAULT '',
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          is_visible INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_shop_items_order ON shop_items(sort_order, si_id)`,
+        `CREATE TABLE IF NOT EXISTS page_views (
+          pv_date TEXT PRIMARY KEY,
+          pv_views INTEGER NOT NULL DEFAULT 0,
+          pv_visitors INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE TABLE IF NOT EXISTS visitor_days (
+          vd_date TEXT NOT NULL,
+          vd_vid TEXT NOT NULL,
+          PRIMARY KEY (vd_date, vd_vid)
+        )`,
+        `CREATE TABLE IF NOT EXISTS banners (
+          bn_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          bn_type TEXT NOT NULL DEFAULT 'popup',
+          bn_title TEXT NOT NULL DEFAULT '',
+          bn_content TEXT NOT NULL DEFAULT '',
+          bn_link TEXT NOT NULL DEFAULT '',
+          bn_link_label TEXT NOT NULL DEFAULT '',
+          bn_start_at TEXT NOT NULL DEFAULT '',
+          bn_end_at TEXT NOT NULL DEFAULT '',
+          bn_active INTEGER NOT NULL DEFAULT 1,
+          bn_sort INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE TABLE IF NOT EXISTS blocked_ips (
+          bi_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          bi_ip TEXT NOT NULL UNIQUE,
+          bi_reason TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE TABLE IF NOT EXISTS banned_words (
+          bw_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          word TEXT NOT NULL UNIQUE,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE TABLE IF NOT EXISTS search_logs (
+          sl_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          keyword TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_search_logs_kw ON search_logs(keyword, created_at)`,
       ];
-      for (const sql of ddl) {
-        try { await db.prepare(sql).run(); } catch (e) { console.error('ddl:', sql.slice(0, 60), e); }
+      // D1 batch 로 한 번에 적용 (실패 시 개별 실행 폴백)
+      try {
+        await db.batch(ddl.map((sql) => db.prepare(sql)));
+      } catch (e) {
+        for (const sql of ddl) {
+          try { await db.prepare(sql).run(); } catch (err) { console.error('ddl:', sql.slice(0, 60), err); }
+        }
       }
-      // 누락 컬럼만 추가 (ALTER TABLE ADD COLUMN 은 IF NOT EXISTS 를 지원하지 않아 PRAGMA 로 확인)
-      const addColumnIfMissing = async (table, column, ddlSql) => {
-        try {
-          const { results } = await db.prepare(`PRAGMA table_info(${table})`).all();
-          const have = new Set((results || []).map((c) => c.name));
-          if (!have.has(column)) {
-            await db.prepare(ddlSql).run();
-            return true;
-          }
-        } catch (e) { console.error('addColumn', table, column, e); }
-        return false;
-      };
-      await addColumnIfMissing('members', 'mb_icon', "ALTER TABLE members ADD COLUMN mb_icon TEXT NOT NULL DEFAULT ''");
-      await addColumnIfMissing('members', 'mb_last_login', "ALTER TABLE members ADD COLUMN mb_last_login TEXT NOT NULL DEFAULT ''");
-      await addColumnIfMissing('members', 'admin_memo', "ALTER TABLE members ADD COLUMN admin_memo TEXT NOT NULL DEFAULT ''");
-      await addColumnIfMissing('point_logs', 'ref_type', "ALTER TABLE point_logs ADD COLUMN ref_type TEXT NOT NULL DEFAULT ''");
-      await addColumnIfMissing('point_logs', 'ref_id', "ALTER TABLE point_logs ADD COLUMN ref_id TEXT NOT NULL DEFAULT ''");
+      // 누락 컬럼만 추가 — PRAGMA table_info 는 병렬 조회, ALTER 는 batch 로 한 번에
+      const columnSpecs = [
+        ['members', 'mb_icon', "ALTER TABLE members ADD COLUMN mb_icon TEXT NOT NULL DEFAULT ''"],
+        ['members', 'mb_last_login', "ALTER TABLE members ADD COLUMN mb_last_login TEXT NOT NULL DEFAULT ''"],
+        ['members', 'admin_memo', "ALTER TABLE members ADD COLUMN admin_memo TEXT NOT NULL DEFAULT ''"],
+        ['point_logs', 'ref_type', "ALTER TABLE point_logs ADD COLUMN ref_type TEXT NOT NULL DEFAULT ''"],
+        ['point_logs', 'ref_id', "ALTER TABLE point_logs ADD COLUMN ref_id TEXT NOT NULL DEFAULT ''"],
+        ['boards', 'bo_order', 'ALTER TABLE boards ADD COLUMN bo_order INTEGER NOT NULL DEFAULT 0'],
+        ['boards', 'bo_hidden', 'ALTER TABLE boards ADD COLUMN bo_hidden INTEGER NOT NULL DEFAULT 0'],
+      ];
+      const tables = [...new Set(columnSpecs.map((c) => c[0]))];
+      const info = await Promise.all(tables.map((t) => db.prepare(`PRAGMA table_info(${t})`).all().catch(() => ({ results: [] }))));
+      const have = {};
+      tables.forEach((t, i) => { have[t] = new Set((info[i]?.results || []).map((c) => c.name)); });
+      const alters = [];
+      let boOrderAdded = false;
+      for (const [table, column, sql] of columnSpecs) {
+        if (have[table] && !have[table].has(column)) {
+          alters.push(db.prepare(sql));
+          if (table === 'boards' && column === 'bo_order') boOrderAdded = true;
+        }
+      }
+      if (alters.length) {
+        try { await db.batch(alters); } catch (e) { for (const st of alters) { try { await st.run(); } catch (err) { console.error('alter:', err); } } }
+      }
+      if (boOrderAdded) { try { await db.prepare('UPDATE boards SET bo_order = rowid WHERE bo_order = 0').run(); } catch (e) { console.error('bo_order init', e); } }
       // 포인트 중복 지급 방지용 유니크 인덱스 (ref_type 이 있는 로그만 — 기존 로그는 '' 로 제외)
       try {
         await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_point_logs_dedup ON point_logs(mb_id, ref_type, ref_id) WHERE ref_type <> ''").run();
       } catch (e) { console.error('idx_point_logs_dedup', e); }
+      // v5.1: 장비샵 8종 1회성 시드 + 기존 shop_enabled(예약=0) → 공식 오픈(1) 1회 전환
+      try {
+        const seeded = await db.prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'v51_shop_seed'").first();
+        if (!seeded) {
+          const seedStmts = SHOP_SEED.map((it) => db.prepare('INSERT OR IGNORE INTO shop_items (si_slug, category, category_label, name, price, price_note, rating, review_count, delivery, affiliate_url, image_url, tagline, sort_order, is_visible) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)')
+            .bind(it.slug, it.category, SHOP_CATEGORY_LABELS[it.category] || it.category, it.name, it.price, it.price_note, it.rating, it.review_count, it.delivery, it.affiliate_url, it.image_url, it.tagline, it.order));
+          seedStmts.push(db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('v51_shop_seed', '1', datetime('now'))"));
+          await db.batch(seedStmts);
+        }
+        const opened = await db.prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'v51_shop_open'").first();
+        if (!opened) {
+          await db.batch([
+            db.prepare("INSERT OR IGNORE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('shop_enabled', '1', datetime('now'))"),
+            db.prepare("UPDATE site_settings SET setting_value = '1', updated_at = datetime('now') WHERE setting_key = 'shop_enabled'"),
+            db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('v51_shop_open', '1', datetime('now'))"),
+          ]);
+        }
+      } catch (e) { console.error('v51 seed:', e); }
+      try {
+        await db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('schema_version', '51', datetime('now'))").run();
+      } catch (e) { console.error('schema_version:', e); }
     })().catch((e) => { schemaPromises.delete(db); throw e; });
     schemaPromises.set(db, p);
   }
   return p;
 }
 
-async function handleApi(request, env, url, pathname, method) {
+async function handleApi(request, env, url, pathname, method, ctx) {
   // --- Auth ---
   if (pathname === '/api/auth/register' && method === 'POST') return handleRegister(request, env);
   if (pathname === '/api/auth/login' && method === 'POST') return handleLogin(request, env);
@@ -254,6 +439,10 @@ async function handleApi(request, env, url, pathname, method) {
   if (pathname === '/api/discovery' && method === 'GET') return handleDiscovery(url, env);
   if (pathname === '/api/eras' && method === 'GET') return handleEras(env);
   if (pathname === '/api/search/suggest' && method === 'GET') return handleSearchSuggest(url, env);
+  // v5.1: 장비샵 · 공지 배너 · 방문 통계
+  if (pathname === '/api/shop' && method === 'GET') return handleShop(env);
+  if (pathname === '/api/banners' && method === 'GET') return handlePublicBanners(env);
+  if (pathname === '/api/pageview' && method === 'POST') return handlePageView(request, env, ctx);
 
   // --- v4.0: 쪽지 · 스크랩 · 신고 · 문의 · 검색로그 · 장르/컬렉션 허브 ---
   if (pathname === '/api/messages/unread' && method === 'GET') return handleMessagesUnread(request, env);
@@ -379,6 +568,29 @@ async function handleApi(request, env, url, pathname, method) {
   const adminMrMatch = pathname.match(/^\/api\/admin\/member-reports\/(\d+)$/);
   if (adminMrMatch && method === 'PATCH') return handleAdminUpdateMemberReport(request, env, Number(adminMrMatch[1]));
   if (pathname === '/api/admin/migrate' && method === 'POST') return handleAdminMigrate(request, env);
+  // v5.1: 관리자 5종 업그레이드 — 게시판·메뉴 / 외부 키·광고 / 통계 / 배너·팝업 / 보안·백업 / 장비샵
+  if (pathname === '/api/admin/boards' && method === 'GET') return handleAdminListBoards(request, env);
+  if (pathname === '/api/admin/integrations' && method === 'GET') return handleAdminIntegrations(request, env, url);
+  if (pathname === '/api/admin/analytics' && method === 'GET') return handleAdminAnalytics(request, env);
+  if (pathname === '/api/admin/banners' && method === 'GET') return handleAdminListBanners(request, env);
+  if (pathname === '/api/admin/banners' && method === 'POST') return handleAdminCreateBanner(request, env);
+  const adminBannerMatch = pathname.match(/^\/api\/admin\/banners\/(\d+)$/);
+  if (adminBannerMatch) {
+    if (method === 'PATCH') return handleAdminUpdateBanner(request, env, Number(adminBannerMatch[1]));
+    if (method === 'DELETE') return handleAdminDeleteBanner(request, env, Number(adminBannerMatch[1]));
+  }
+  if (pathname === '/api/admin/blocked-ips' && method === 'GET') return handleAdminListBlockedIps(request, env);
+  if (pathname === '/api/admin/blocked-ips' && method === 'POST') return handleAdminAddBlockedIp(request, env);
+  const adminBlockedIpMatch = pathname.match(/^\/api\/admin\/blocked-ips\/(\d+)$/);
+  if (adminBlockedIpMatch && method === 'DELETE') return handleAdminDeleteBlockedIp(request, env, Number(adminBlockedIpMatch[1]));
+  if (pathname === '/api/admin/shop' && method === 'GET') return handleAdminListShop(request, env);
+  if (pathname === '/api/admin/shop' && method === 'POST') return handleAdminCreateShopItem(request, env);
+  const adminShopMatch = pathname.match(/^\/api\/admin\/shop\/(\d+)$/);
+  if (adminShopMatch) {
+    if (method === 'PATCH') return handleAdminUpdateShopItem(request, env, Number(adminShopMatch[1]));
+    if (method === 'DELETE') return handleAdminDeleteShopItem(request, env, Number(adminShopMatch[1]));
+  }
+  if (pathname === '/api/admin/backup' && method === 'GET') return handleAdminBackup(request, env);
 
   if (pathname === '/api/admin/artists' && method === 'POST') return handleAdminUpsertArtist(request, env);
   if (pathname === '/api/admin/import' && method === 'POST') return handleAdminImport(request, env);
@@ -444,7 +656,7 @@ function handleRobotsTxt(url) {
 
 async function handleSitemapXml(url, env) {
   const origin = url.origin;
-  const staticPaths = ['/', '/charts', '/artists', '/genres', '/eras', '/collections', '/discover', '/search', '/sitemap', '/board/news', '/board/new-releases', '/board/history', '/board/guide', '/board/community', '/about', '/privacy', '/terms', '/contact'];
+  const staticPaths = ['/', '/charts', '/artists', '/genres', '/eras', '/collections', '/discover', '/search', '/shop', '/sitemap', '/board/news', '/board/new-releases', '/board/history', '/board/guide', '/board/community', '/about', '/privacy', '/terms', '/contact'];
 
   const [{ results: posts }, { results: artists }] = await Promise.all([
     env.DB.prepare("SELECT wr_id, bo_table, created_at FROM posts WHERE status = 'active' AND wr_status = 'published' ORDER BY wr_id DESC LIMIT 500").all(),
@@ -582,6 +794,9 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
     title = '내 음악 — 맞춤 추천 · 최근 들은 곡 · 좋아한 음악 | OMP';
   } else if (pathname === '/admin') {
     title = '관리자 센터 | OMP';
+  } else if (pathname === '/shop') {
+    title = '음악 장비 추천샵 — 헤드폰·스피커·턴테이블·마이크 | OMP';
+    desc = 'OMP가 고른 음악 장비 8종 — 무선 헤드폰, 블루투스 스피커, LP 턴테이블·CD 플레이어, USB 마이크를 쿠팡 링크로 만나보세요. (쿠팡 파트너스 활동의 일환으로 수수료를 제공받습니다)';
   } else if (pathname === '/account') {
     title = '내 계정 | OMP';
   } else if (pathname === '/eras') {
@@ -912,6 +1127,8 @@ async function handleRegister(request, env) {
   const body = await readJsonBody(request);
   if (!body) return json({ error: '잘못된 요청 형식입니다.' }, 400);
   const ip = clientIp(request);
+  const blkIp = await blockIfBlockedIp(request, env, 'register');
+  if (blkIp) return blkIp;
   const mb_id = String(body.mb_id || '').trim();
   const mb_password = String(body.mb_password || '');
   const mb_name = String(body.mb_name || '').trim();
@@ -1393,6 +1610,13 @@ const SONG_COLS = `p.wr_id, p.bo_table, p.ca_name, p.wr_subject, p.wr_artist, p.
   p.country, p.continent, p.sub_genre, p.release_year, p.era_decade, p.tags,
   p.content_type, p.duration_min, p.wr_status, p.wr_lang, p.title_en, p.title_ko, p.artist_en, p.wr_youtube_id, p.wr_content, p.story_text, p.wr_hit, p.like_count, p.play_count, p.is_mv, p.status, p.created_at,
   (SELECT COUNT(*) FROM comments c WHERE c.wr_id = p.wr_id) AS comment_count`;
+// v5.1 성능: 목록·카드 응답용 경량 컬럼 — 긴 wr_content 본문 제외, story_text 는 카드 발췌(400자)까지만
+const SONG_COLS_LITE = `p.wr_id, p.bo_table, p.ca_name, p.wr_subject, p.wr_artist, p.artist_slug,
+  p.country, p.continent, p.sub_genre, p.release_year, p.era_decade, p.tags,
+  p.content_type, p.duration_min, p.wr_status, p.wr_lang, p.title_en, p.title_ko, p.artist_en, p.wr_youtube_id,
+  substr(COALESCE(NULLIF(p.story_text, ''), p.wr_content, ''), 1, 400) AS story_text,
+  p.wr_hit, p.like_count, p.play_count, p.is_mv, p.status, p.created_at,
+  (SELECT COUNT(*) FROM comments c WHERE c.wr_id = p.wr_id) AS comment_count`;
 
 // =====================================================================
 // v4.7: 오늘의 추천 명곡 — KST 날짜 시드 일일 회전 5곡 (장르 다양성 우선)
@@ -1467,14 +1691,14 @@ async function handleHome(env) {
   // v5.0(지시): 홈 "댄스스포츠 연습곡" 섹션 → "🎬 영화음악 · 명작 OST" 섹션으로 교체(댄스 곡 데이터는 그대로 유지)
   const [heroPoolRes, artistsRes, popularRes, retroRes, movieOstRes, globalRes, top10Res, latestRes, recentCommentsRes] = await Promise.all([
     // 오늘의 추천 명곡 후보: 활성·발행된 단곡(content_type='song' 또는 NULL) + 유효한 YouTube ID + 1h+ 논스톱 모음 제외
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND (p.content_type='song' OR p.content_type IS NULL) AND ${SINGLE_SQL} AND p.wr_youtube_id IS NOT NULL AND TRIM(p.wr_youtube_id) != '' ORDER BY p.wr_id ASC`).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND (p.content_type='song' OR p.content_type IS NULL) AND ${SINGLE_SQL} AND p.wr_youtube_id IS NOT NULL AND TRIM(p.wr_youtube_id) != '' ORDER BY p.wr_id ASC`).all(),
     env.DB.prepare('SELECT * FROM artists ORDER BY popularity DESC LIMIT 12').all(),
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.wr_hit DESC LIMIT 10`).all(),
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.era_decade IN ('1970s','1980s','1990s') ORDER BY p.wr_hit DESC LIMIT 10`).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.wr_hit DESC LIMIT 10`).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.era_decade IN ('1970s','1980s','1990s') ORDER BY p.wr_hit DESC LIMIT 10`).all(),
     // 영화음악 · 명작 OST: Soundtrack / Instrumental 장르 단곡 + 영화 OST 관련 단곡(태그 「영화음악·사운드트랙」·태그 토큰 OST·제목 OST/Soundtrack) — 논스톱 모음 제외
     //   · 「nostalgic」의 ‘ost’ 같은 부분 문자열 오매칭을 막기 위해 태그는 쉼표 토큰(%,OST,%)·대문자 GLOB 으로만 검사
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND (p.ca_name = 'Soundtrack / Instrumental' OR p.ca_name LIKE 'Soundtrack%' OR p.ca_name GLOB '*OST*' OR p.ca_name LIKE '%사운드트랙%' OR p.ca_name LIKE '%영화음악%' OR (',' || REPLACE(p.tags, ' ', '') || ',') LIKE '%,OST,%' OR p.tags GLOB '*OST*' OR p.tags LIKE '%사운드트랙%' OR p.tags LIKE '%영화음악%' OR p.wr_subject GLOB '*OST*' OR p.wr_subject LIKE '%사운드트랙%' OR p.wr_subject LIKE '%Soundtrack%') ORDER BY CASE WHEN p.ca_name = 'Soundtrack / Instrumental' OR p.ca_name LIKE 'Soundtrack%' THEN 0 ELSE 1 END, p.wr_hit DESC LIMIT 12`).all(),
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.country != 'KR' ORDER BY p.wr_hit DESC LIMIT 10`).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND (p.ca_name = 'Soundtrack / Instrumental' OR p.ca_name LIKE 'Soundtrack%' OR p.ca_name GLOB '*OST*' OR p.ca_name LIKE '%사운드트랙%' OR p.ca_name LIKE '%영화음악%' OR (',' || REPLACE(p.tags, ' ', '') || ',') LIKE '%,OST,%' OR p.tags GLOB '*OST*' OR p.tags LIKE '%사운드트랙%' OR p.tags LIKE '%영화음악%' OR p.wr_subject GLOB '*OST*' OR p.wr_subject LIKE '%사운드트랙%' OR p.wr_subject LIKE '%Soundtrack%') ORDER BY CASE WHEN p.ca_name = 'Soundtrack / Instrumental' OR p.ca_name LIKE 'Soundtrack%' THEN 0 ELSE 1 END, p.wr_hit DESC LIMIT 12`).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.country != 'KR' ORDER BY p.wr_hit DESC LIMIT 10`).all(),
     env.DB.prepare(`SELECT wr_id, wr_subject, wr_artist, wr_hit, wr_youtube_id FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' ORDER BY wr_hit DESC LIMIT 10`).all(),
     env.DB.prepare(`SELECT wr_id, wr_subject, wr_artist, ca_name, created_at FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' ORDER BY wr_id DESC LIMIT 8`).all(),
     env.DB.prepare(`SELECT c.co_id, c.wr_id, c.mb_id, c.co_content, c.created_at, m.mb_nick, m.mb_icon, m.mb_level, p.wr_subject FROM comments c LEFT JOIN members m ON c.mb_id=m.mb_id JOIN posts p ON c.wr_id=p.wr_id ORDER BY c.co_id DESC LIMIT 8`).all(),
@@ -1485,10 +1709,15 @@ async function handleHome(env) {
     env.DB.prepare("SELECT keyword, COUNT(*) AS cnt FROM search_logs WHERE created_at >= datetime('now','-7 days') GROUP BY keyword ORDER BY cnt DESC, MAX(sl_id) DESC LIMIT 8").all(),
   ]);
   const heroDate = kstDateKey();
-  const heroes = pickDailyHeroes(heroPoolRes.results || [], heroDate, HERO_COUNT);
+  // v5.1: 관리자 고정 곡(hero_fixed_wr_id)이 있으면 그 곡을 히어로로 고정, 없으면 KST 날짜 시드 5곡 자동 롤링
+  const fixedHeroRow = await env.DB.prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'hero_fixed_wr_id'").first();
+  const fixedHeroId = Number(fixedHeroRow?.setting_value || 0);
+  const fixedHero = fixedHeroId > 0 ? (heroPoolRes.results || []).find((t) => Number(t.wr_id) === fixedHeroId) || null : null;
+  const heroes = fixedHero ? [fixedHero] : pickDailyHeroes(heroPoolRes.results || [], heroDate, HERO_COUNT);
   return json({
     hero: heroes[0] || null,
     heroes,
+    hero_fixed_wr_id: fixedHero ? fixedHero.wr_id : null,
     hero_date: heroDate,
     artists: artistsRes.results || [],
     shelves: {
@@ -1499,7 +1728,7 @@ async function handleHome(env) {
       dance: movieOstRes.results || [],
       global: globalRes.results || [],
     },
-    mixes: (await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.content_type='mix' ORDER BY p.wr_hit DESC LIMIT 5`).all()).results || [],
+    mixes: (await env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.content_type='mix' ORDER BY p.wr_hit DESC LIMIT 5`).all()).results || [],
     ranking: {
       top10: top10Res.results || [],
       latest: latestRes.results || [],
@@ -1511,7 +1740,7 @@ async function handleHome(env) {
 }
 
 async function handleBoards(env) {
-  const { results } = await env.DB.prepare('SELECT bo_table, bo_subject, bo_categories, bo_read_level, bo_write_level, bo_skin, bo_use_approval, bo_desc FROM boards').all();
+  const { results } = await env.DB.prepare('SELECT bo_table, bo_subject, bo_categories, bo_read_level, bo_write_level, bo_skin, bo_use_approval, bo_desc, bo_order, bo_hidden FROM boards WHERE COALESCE(bo_hidden, 0) = 0 ORDER BY bo_order ASC, rowid ASC').all();
   return json({
     boards: (results || []).map((b) => ({ ...b, categories: b.bo_categories ? b.bo_categories.split('|').filter(Boolean) : [] })),
   });
@@ -1532,17 +1761,17 @@ async function handleCharts(url, env) {
   let rows;
   if (tab === 'genre') {
     rows = filter
-      ? await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.ca_name=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all()
+      ? await env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.ca_name=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all()
       : { results: [] };
   } else if (tab === 'era') {
     rows = filter
-      ? await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.era_decade=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all()
+      ? await env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.era_decade=? ORDER BY p.wr_hit DESC LIMIT 200`).bind(filter).all()
       : { results: [] };
   } else if (tab === 'mv') {
     // v4.8: 뮤직비디오 탭 — TOP 200 과 같은 정렬이 아니라 '공식 MV 제목 + 좋아요·조회·재생 가중 점수'로 따로 뽑는다
-    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.is_mv=1 AND p.wr_youtube_id IS NOT NULL AND TRIM(p.wr_youtube_id) != '' AND ${MV_TITLE_SQL} ORDER BY (p.like_count * 5 + p.wr_hit * 2 + p.play_count) DESC, p.wr_id DESC LIMIT 200`).all();
+    rows = await env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND p.is_mv=1 AND p.wr_youtube_id IS NOT NULL AND TRIM(p.wr_youtube_id) != '' AND ${MV_TITLE_SQL} ORDER BY (p.like_count * 5 + p.wr_hit * 2 + p.play_count) DESC, p.wr_id DESC LIMIT 200`).all();
   } else {
-    rows = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} ORDER BY (p.wr_hit + p.like_count * 2 + p.play_count) DESC LIMIT 200`).all();
+    rows = await env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} ORDER BY (p.wr_hit + p.like_count * 2 + p.play_count) DESC LIMIT 200`).all();
   }
   return json({ tab, filter, items: rows.results || [], genres: genres || [], eras: eras || [] });
 }
@@ -1552,13 +1781,13 @@ async function handleDiscovery(url, env) {
   const tag = (url.searchParams.get('tag') || '').trim();
   let items = [];
   if (tab === 'trending') {
-    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY (p.like_count * 5 + p.wr_hit) DESC LIMIT 24`).all();
+    const r = await env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY (p.like_count * 5 + p.wr_hit) DESC LIMIT 24`).all();
     items = r.results || [];
   } else if (tab === 'tags' && tag) {
-    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.tags LIKE ? ORDER BY p.wr_hit DESC LIMIT 24`).bind(`%${tag}%`).all();
+    const r = await env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.tags LIKE ? ORDER BY p.wr_hit DESC LIMIT 24`).bind(`%${tag}%`).all();
     items = r.results || [];
   } else {
-    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.like_count DESC, p.wr_id DESC LIMIT 24`).all();
+    const r = await env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.like_count DESC, p.wr_id DESC LIMIT 24`).all();
     items = r.results || [];
   }
 
@@ -1570,7 +1799,7 @@ async function handleDiscovery(url, env) {
     }
   }
   const tags = Array.from(tagMap.entries()).map(([name, cnt]) => ({ name, cnt })).sort((a, b) => b.cnt - a.cnt).slice(0, 24);
-  const { results: mixes } = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.content_type='mix' ORDER BY p.wr_hit DESC LIMIT 12`).all();
+  const { results: mixes } = await env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.content_type='mix' ORDER BY p.wr_hit DESC LIMIT 12`).all();
   return json({ tab, tag, items, tags, mixes: mixes || [] });
 }
 
@@ -1616,7 +1845,7 @@ async function handleGetArtist(env, slug) {
   const artist = await env.DB.prepare('SELECT * FROM artists WHERE artist_slug = ?').bind(slug).first();
   if (!artist) return json({ error: '아티스트를 찾을 수 없습니다.' }, 404);
   const { results: songs } = await env.DB
-    .prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.artist_slug = ? AND p.status='active' AND p.wr_status='published' ORDER BY p.release_year DESC, p.wr_hit DESC`)
+    .prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.artist_slug = ? AND p.status='active' AND p.wr_status='published' ORDER BY p.release_year DESC, p.wr_hit DESC`)
     .bind(slug)
     .all();
   return json({ artist, songs: songs || [] });
@@ -1628,6 +1857,13 @@ async function handleGetArtist(env, slug) {
 
 async function handleListPosts(request, env, url) {
   const boTable = url.searchParams.get('bo_table') || 'music';
+  // v5.1: 숨김 게시판은 목록을 비워 반환
+  if (boTable !== 'all') {
+    try {
+      const bRow = await env.DB.prepare('SELECT bo_hidden FROM boards WHERE bo_table = ?').bind(boTable).first();
+      if (!bRow || Number(bRow.bo_hidden) === 1) return json({ posts: [], total: 0, page: 1, limit: 20, hidden_board: true });
+    } catch (e) {}
+  }
   const category = (url.searchParams.get('ca_name') || '').trim();
   const country = (url.searchParams.get('country') || '').trim();
   const era = (url.searchParams.get('era_decade') || '').trim();
@@ -1652,7 +1888,7 @@ async function handleListPosts(request, env, url) {
 
   const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM posts p WHERE ${where}`).bind(...params).first();
   const { results: posts } = await env.DB
-    .prepare(`SELECT ${SONG_COLS}, p.mb_id, m.mb_nick, m.mb_icon, m.mb_level FROM posts p LEFT JOIN members m ON p.mb_id=m.mb_id WHERE ${where} ORDER BY p.wr_id DESC LIMIT ? OFFSET ?`)
+    .prepare(`SELECT ${SONG_COLS_LITE}, p.mb_id, m.mb_nick, m.mb_icon, m.mb_level FROM posts p LEFT JOIN members m ON p.mb_id=m.mb_id WHERE ${where} ORDER BY p.wr_id DESC LIMIT ? OFFSET ?`)
     .bind(...params, limit, offset)
     .all();
 
@@ -1667,7 +1903,7 @@ async function handleGetPost(request, env, wrId) {
   const [post, commentsRes, relatedRes, auth] = await Promise.all([
     env.DB.prepare('SELECT p.*, m.mb_nick, m.mb_icon, m.mb_level FROM posts p LEFT JOIN members m ON p.mb_id = m.mb_id WHERE p.wr_id = ?').bind(wrId).first(),
     env.DB.prepare('SELECT c.co_id, c.wr_id, c.mb_id, m.mb_nick, m.mb_icon, m.mb_level, c.co_content, c.created_at FROM comments c LEFT JOIN members m ON c.mb_id=m.mb_id WHERE c.wr_id=? ORDER BY c.co_id ASC').bind(wrId).all(),
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table = ? AND p.wr_id != ? AND p.status='active' AND (p.ca_name = ? OR p.artist_slug = ?) ORDER BY p.wr_hit DESC LIMIT 6`).bind(existing.bo_table, wrId, existing.ca_name, existing.artist_slug || '').all(),
+    env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table = ? AND p.wr_id != ? AND p.status='active' AND (p.ca_name = ? OR p.artist_slug = ?) ORDER BY p.wr_hit DESC LIMIT 6`).bind(existing.bo_table, wrId, existing.ca_name, existing.artist_slug || '').all(),
     getCurrentUser(request, env),
   ]);
 
@@ -1705,6 +1941,8 @@ async function handleRecordPlay(request, env, wrId) {
 async function handleCreatePost(request, env) {
   const auth = await getCurrentUser(request, env);
   if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
+  const blkIp = await blockIfBlockedIp(request, env, 'post_create');
+  if (blkIp) return blkIp;
   const body = await readJsonBody(request);
   if (!body) return json({ error: '잘못된 요청 형식입니다.' }, 400);
 
@@ -1738,7 +1976,10 @@ async function handleCreatePost(request, env) {
   if (!wr_subject || wr_subject.length > 150) return json({ error: '제목은 1~150자로 입력하세요.' }, 400);
   if (!yt.valid) return json({ error: '올바른 YouTube URL 또는 11자리 영상 ID를 입력하세요.' }, 400);
   const bannedWord = await findBannedWord(env, `${wr_subject} ${wr_content} ${story_text} ${listening_points}`);
-  if (bannedWord) return json({ error: `금칙어가 포함되어 있습니다: ${bannedWord}` }, 400);
+  if (bannedWord) {
+    await logAudit(env, auth.user.mb_id, 'banned_word_blocked', `글 작성 차단: "${bannedWord}"`);
+    return json({ error: `금칙어가 포함되어 있습니다: ${bannedWord}` }, 400);
+  }
 
   const res = await env.DB
     .prepare(
@@ -1808,11 +2049,16 @@ async function handleDeletePost(request, env, wrId) {
 async function handleCreateComment(request, env, wrId) {
   const auth = await getCurrentUser(request, env);
   if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
+  const blkIp = await blockIfBlockedIp(request, env, 'comment_create');
+  if (blkIp) return blkIp;
   const body = await readJsonBody(request);
   const co_content = String(body?.co_content || '').trim();
   if (!co_content || co_content.length > 1000) return json({ error: '댓글은 1~1000자로 입력하세요.' }, 400);
   const bannedWord = await findBannedWord(env, co_content);
-  if (bannedWord) return json({ error: `금칙어가 포함되어 있습니다: ${bannedWord}` }, 400);
+  if (bannedWord) {
+    await logAudit(env, auth.user.mb_id, 'banned_word_blocked', `댓글 작성 차단: "${bannedWord}" (#${wrId})`);
+    return json({ error: `금칙어가 포함되어 있습니다: ${bannedWord}` }, 400);
+  }
   const res = await env.DB.prepare('INSERT INTO comments (wr_id, mb_id, co_content) VALUES (?, ?, ?)').bind(wrId, auth.user.mb_id, co_content).run();
   await addPointsOnce(env, auth.user.mb_id, POINT_COMMENT_WRITE, `댓글 작성 (#${wrId})`, 'comment', String(res.meta.last_row_id));
   return json({ co_id: res.meta.last_row_id, ok: true }, 201);
@@ -1838,11 +2084,11 @@ async function handleMyMusic(request, env) {
   const mbId = auth.user.mb_id;
 
   const [favRes, recentRes, mostRes, playlistsRes, scrapRes] = await Promise.all([
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM favorites f JOIN posts p ON f.wr_id=p.wr_id WHERE f.mb_id=? ORDER BY f.created_at DESC LIMIT 50`).bind(mbId).all(),
-    env.DB.prepare(`SELECT ${SONG_COLS}, MAX(h.played_at) AS last_played FROM play_history h JOIN posts p ON h.wr_id=p.wr_id WHERE h.mb_id=? GROUP BY p.wr_id ORDER BY last_played DESC LIMIT 30`).bind(mbId).all(),
-    env.DB.prepare(`SELECT ${SONG_COLS}, COUNT(*) AS user_plays FROM play_history h JOIN posts p ON h.wr_id=p.wr_id WHERE h.mb_id=? GROUP BY p.wr_id ORDER BY user_plays DESC LIMIT 30`).bind(mbId).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM favorites f JOIN posts p ON f.wr_id=p.wr_id WHERE f.mb_id=? ORDER BY f.created_at DESC LIMIT 50`).bind(mbId).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS_LITE}, MAX(h.played_at) AS last_played FROM play_history h JOIN posts p ON h.wr_id=p.wr_id WHERE h.mb_id=? GROUP BY p.wr_id ORDER BY last_played DESC LIMIT 30`).bind(mbId).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS_LITE}, COUNT(*) AS user_plays FROM play_history h JOIN posts p ON h.wr_id=p.wr_id WHERE h.mb_id=? GROUP BY p.wr_id ORDER BY user_plays DESC LIMIT 30`).bind(mbId).all(),
     env.DB.prepare('SELECT pl_id, pl_title, pl_desc, created_at, (SELECT COUNT(*) FROM playlist_items pi WHERE pi.pl_id=playlists.pl_id) AS item_count FROM playlists WHERE mb_id=? ORDER BY pl_id DESC').bind(mbId).all(),
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM scraps s JOIN posts p ON s.wr_id=p.wr_id WHERE s.mb_id=? ORDER BY s.created_at DESC LIMIT 50`).bind(mbId).all(),
+    env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM scraps s JOIN posts p ON s.wr_id=p.wr_id WHERE s.mb_id=? ORDER BY s.created_at DESC LIMIT 50`).bind(mbId).all(),
   ]);
 
   // 맞춤 추천: 좋아한 곡의 장르 기반 추천
@@ -1850,10 +2096,10 @@ async function handleMyMusic(request, env) {
   let recItems = [];
   if (favGenres.length) {
     const ph = favGenres.map(() => '?').join(',');
-    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.ca_name IN (${ph}) ORDER BY p.wr_hit DESC LIMIT 12`).bind(...favGenres).all();
+    const r = await env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.ca_name IN (${ph}) ORDER BY p.wr_hit DESC LIMIT 12`).bind(...favGenres).all();
     recItems = r.results || [];
   } else {
-    const r = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.like_count DESC LIMIT 12`).all();
+    const r = await env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.like_count DESC LIMIT 12`).all();
     recItems = r.results || [];
   }
 
@@ -2187,7 +2433,16 @@ async function loadSettingsMap(env) {
     seo_description: '전 세계 명곡과 아티스트를 장르·시대·국가·테마로 탐색하고 YouTube 임베드와 오리지널 곡 이야기로 즐기는 음악 포털입니다.',
     adsense_enabled: '0',
     adsense_client: '',
-    shop_enabled: '0',
+    adsense_slot_top: '',
+    adsense_slot_bottom: '',
+    coupang_enabled: '1',
+    coupang_partner_id: 'AF5728702',
+    coupang_banner_id: '',
+    ga4_enabled: '0',
+    ga4_id: '',
+    hero_fixed_wr_id: '',
+    nav_menu: JSON.stringify(DEFAULT_NAV_MENU),
+    shop_enabled: '1',
     radio_autoplay: '1',
   };
   for (const r of results || []) map[r.setting_key] = r.setting_value;
@@ -2303,11 +2558,18 @@ async function handleAdminUpdateSettings(request, env) {
   if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   const body = await readJsonBody(request);
   if (!body) return json({ error: '잘못된 요청입니다.' }, 400);
-  const allowedKeys = ['site_name', 'site_operator', 'seo_title', 'seo_description', 'adsense_enabled', 'adsense_client', 'shop_enabled', 'radio_autoplay'];
+  const allowedKeys = ['site_name', 'site_operator', 'seo_title', 'seo_description', 'adsense_enabled', 'adsense_client', 'adsense_slot_top', 'adsense_slot_bottom', 'coupang_enabled', 'coupang_partner_id', 'coupang_banner_id', 'ga4_enabled', 'ga4_id', 'hero_fixed_wr_id', 'nav_menu', 'shop_enabled', 'radio_autoplay'];
   const stmts = [];
   for (const key of allowedKeys) {
     if (body[key] === undefined) continue;
-    const val = String(body[key]).trim().slice(0, 500);
+    let val = String(body[key]).trim().slice(0, 500);
+    if (key === 'nav_menu') {
+      const raw = typeof body[key] === 'string' ? body[key] : JSON.stringify(body[key]);
+      val = String(raw).slice(0, 6000);
+    } else if (key === 'hero_fixed_wr_id') {
+      const n = Number(body[key]);
+      val = Number.isInteger(n) && n > 0 ? String(n) : '';
+    }
     stmts.push(
       env.DB.prepare(
         `INSERT INTO site_settings (setting_key, setting_value, updated_at) VALUES (?, ?, datetime('now'))
@@ -2330,9 +2592,13 @@ async function handleAdminCreateBoard(request, env) {
   if (!/^[a-z0-9-]{2,40}$/.test(bo_table)) return json({ error: '게시판 ID는 영문 소문자/숫자/하이픈 2~40자입니다.' }, 400);
   if (!bo_subject) return json({ error: '게시판 제목을 입력하세요.' }, 400);
   if (!VALID_SKINS.includes(bo_skin)) return json({ error: '유효하지 않은 스킨입니다.' }, 400);
+  const dupe = await env.DB.prepare('SELECT bo_table FROM boards WHERE bo_table = ?').bind(bo_table).first();
+  if (dupe) return json({ error: '이미 같은 ID의 게시판이 있습니다.' }, 409);
+  const maxRow = await env.DB.prepare('SELECT COALESCE(MAX(bo_order), 0) AS m FROM boards').first();
+  const bo_order = (b.bo_order !== undefined && b.bo_order !== '') ? (Number(b.bo_order) || 0) : Number(maxRow?.m || 0) + 1;
   await env.DB
-    .prepare('INSERT INTO boards (bo_table, bo_subject, bo_categories, bo_read_level, bo_write_level, bo_skin, bo_use_approval, bo_desc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(bo_table, bo_subject, String(b.bo_categories || '일반'), Number(b.bo_read_level || 1), Number(b.bo_write_level || 10), bo_skin, b.bo_use_approval ? 1 : 0, String(b.bo_desc || ''))
+    .prepare('INSERT INTO boards (bo_table, bo_subject, bo_categories, bo_read_level, bo_write_level, bo_skin, bo_use_approval, bo_desc, bo_order, bo_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(bo_table, bo_subject, String(b.bo_categories || '일반'), Number(b.bo_read_level || 1), Number(b.bo_write_level || 10), bo_skin, b.bo_use_approval ? 1 : 0, String(b.bo_desc || ''), bo_order, b.bo_hidden ? 1 : 0)
     .run();
   await logAudit(env, adminAuth.user.mb_id, 'board', `게시판 생성: ${bo_table}`);
   return json({ ok: true, bo_table }, 201);
@@ -2347,7 +2613,7 @@ async function handleAdminUpdateBoard(request, env, boTable) {
   const nextSkin = b?.bo_skin !== undefined ? String(b.bo_skin) : existing.bo_skin;
   if (!VALID_SKINS.includes(nextSkin)) return json({ error: '유효하지 않은 스킨입니다.' }, 400);
   await env.DB
-    .prepare('UPDATE boards SET bo_subject=?, bo_categories=?, bo_read_level=?, bo_write_level=?, bo_skin=?, bo_use_approval=?, bo_desc=? WHERE bo_table=?')
+    .prepare('UPDATE boards SET bo_subject=?, bo_categories=?, bo_read_level=?, bo_write_level=?, bo_skin=?, bo_use_approval=?, bo_desc=?, bo_order=?, bo_hidden=? WHERE bo_table=?')
     .bind(
       b?.bo_subject !== undefined ? String(b.bo_subject).trim() : existing.bo_subject,
       b?.bo_categories !== undefined ? String(b.bo_categories).trim() : existing.bo_categories,
@@ -2356,6 +2622,8 @@ async function handleAdminUpdateBoard(request, env, boTable) {
       nextSkin,
       b?.bo_use_approval !== undefined ? (Number(b.bo_use_approval) ? 1 : 0) : existing.bo_use_approval,
       b?.bo_desc !== undefined ? String(b.bo_desc).trim() : existing.bo_desc,
+      b?.bo_order !== undefined ? (Number(b.bo_order) || 0) : Number(existing.bo_order ?? 0),
+      b?.bo_hidden !== undefined ? (Number(b.bo_hidden) ? 1 : 0) : Number(existing.bo_hidden ?? 0),
       boTable
     )
     .run();
@@ -2647,6 +2915,8 @@ async function handleGetMessage(request, env, msgId) {
 async function handleSendMessage(request, env) {
   const auth = await getCurrentUser(request, env);
   if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
+  const blkIp = await blockIfBlockedIp(request, env, 'message_send');
+  if (blkIp) return blkIp;
   const b = await readJsonBody(request);
   const to = String(b?.to || '').trim();
   const subject = String(b?.msg_subject || '').trim().slice(0, 100) || '(제목 없음)';
@@ -2657,7 +2927,10 @@ async function handleSendMessage(request, env) {
   if (!rcpt) return json({ error: '받는 회원을 찾을 수 없습니다.' }, 404);
   if (rcpt.mb_id === auth.user.mb_id) return json({ error: '자기 자신에게는 쪽지를 보낼 수 없습니다.' }, 400);
   const banned = await findBannedWord(env, `${subject} ${content}`);
-  if (banned) return json({ error: `금칙어가 포함되어 있습니다: ${banned}` }, 400);
+  if (banned) {
+    await logAudit(env, auth.user.mb_id, 'banned_word_blocked', `쪽지 작성 차단: "${banned}"`);
+    return json({ error: `금칙어가 포함되어 있습니다: ${banned}` }, 400);
+  }
   const res = await env.DB.prepare('INSERT INTO messages (sender_id, receiver_id, msg_subject, msg_content) VALUES (?, ?, ?, ?)')
     .bind(auth.user.mb_id, rcpt.mb_id, subject, content)
     .run();
@@ -2855,6 +3128,8 @@ async function handleGetChatMessages(request, env, peerId, url) {
 async function handleSendChatMessage(request, env, peerId) {
   const auth = await getCurrentUser(request, env);
   if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
+  const blkIp = await blockIfBlockedIp(request, env, 'chat_send');
+  if (blkIp) return blkIp;
   const me = auth.user.mb_id;
   if (peerId === me) return json({ error: '자기 자신과는 채팅할 수 없습니다.' }, 400);
   const peer = await env.DB.prepare("SELECT mb_id, mb_nick FROM members WHERE mb_id = ? AND mb_status = 'active'").bind(peerId).first();
@@ -2863,7 +3138,10 @@ async function handleSendChatMessage(request, env, peerId) {
   const content = String(b?.content || '').trim();
   if (!content || content.length > 1000) return json({ error: '메시지는 1~1000자로 입력하세요.' }, 400);
   const banned = await findBannedWord(env, content);
-  if (banned) return json({ error: `금칙어가 포함되어 있습니다: ${banned}` }, 400);
+  if (banned) {
+    await logAudit(env, auth.user.mb_id, 'banned_word_blocked', `1:1 채팅 차단: "${banned}"`);
+    return json({ error: `금칙어가 포함되어 있습니다: ${banned}` }, 400);
+  }
   const b1 = await env.DB.prepare('SELECT 1 FROM member_blocks WHERE blocker_id = ? AND blocked_id = ?').bind(me, peerId).first();
   if (b1) return json({ error: '차단한 회원에게는 메시지를 보낼 수 없습니다.' }, 403);
   const b2 = await env.DB.prepare('SELECT 1 FROM member_blocks WHERE blocker_id = ? AND blocked_id = ?').bind(peerId, me).first();
@@ -3000,7 +3278,7 @@ async function handleCollections(url, env) {
     const where = collectionWhere(def);
     const [cntRow, itemsRes] = await Promise.all([
       env.DB.prepare(`SELECT COUNT(*) AS cnt FROM posts p WHERE ${base} AND ${where.sql}`).bind(...where.params).first(),
-      env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE ${base} AND ${where.sql} ORDER BY p.wr_hit DESC, p.wr_id DESC LIMIT 100`).bind(...where.params).all(),
+      env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE ${base} AND ${where.sql} ORDER BY p.wr_hit DESC, p.wr_id DESC LIMIT 100`).bind(...where.params).all(),
     ]);
     return json({ collection: { slug: def.slug, title: def.title, desc: def.desc, tags: def.tags, cnt: Number(cntRow?.cnt || 0), items: itemsRes.results || [] } });
   }
@@ -3008,7 +3286,7 @@ async function handleCollections(url, env) {
   for (const def of COLLECTION_DEFS) {
     const where = collectionWhere(def);
     const cntRow = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM posts p WHERE ${base} AND ${where.sql}`).bind(...where.params).first();
-    const top = await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE ${base} AND ${where.sql} ORDER BY p.wr_hit DESC, p.wr_id DESC LIMIT 4`).bind(...where.params).all();
+    const top = await env.DB.prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE ${base} AND ${where.sql} ORDER BY p.wr_hit DESC, p.wr_id DESC LIMIT 4`).bind(...where.params).all();
     collections.push({ slug: def.slug, title: def.title, desc: def.desc, tags: def.tags, cnt: Number(cntRow?.cnt || 0), top: top.results || [] });
   }
   const { results: tagRows } = await env.DB.prepare("SELECT tags FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND tags != ''").all();
@@ -3103,4 +3381,462 @@ async function handleAdminDeleteBannedWord(request, env, bwId) {
   await env.DB.prepare('DELETE FROM banned_words WHERE bw_id = ?').bind(bwId).run();
   await logAudit(env, adminAuth.user.mb_id, 'banned_word', `삭제: #${bwId}`);
   return json({ ok: true });
+}
+
+// =====================================================================
+// v5.1: /shop 음악 장비 제휴샵 · 방문 통계 · 배너/팝업 · 보안(IP 차단·금칙어·백업)
+//   · 신규 테이블: shop_items · page_views · visitor_days · banners · blocked_ips
+//   · 관리자 5종 업그레이드: boards(게시판·메뉴) / integrations(외부 키·광고)
+//     / analytics(방문자·인기곡) / banners(히어로 고정·팝업·띠배너) / security(IP·금칙어·백업)
+// =====================================================================
+
+// --- /shop (공개) --------------------------------------------------------
+
+async function handleShop(env) {
+  const { results } = await env.DB.prepare(
+    'SELECT si_id, si_slug, category, category_label, name, price, price_note, rating, review_count, delivery, affiliate_url, image_url, tagline, sort_order FROM shop_items WHERE is_visible = 1 ORDER BY sort_order ASC, si_id ASC'
+  ).all();
+  const items = (results || []).map((it) => ({
+    ...it,
+    category_label: SHOP_CATEGORY_LABELS[it.category] || it.category_label || it.category,
+  }));
+  const counts = {};
+  for (const it of items) counts[it.category] = (counts[it.category] || 0) + 1;
+  const categories = [];
+  for (const key of Object.keys(SHOP_CATEGORY_LABELS)) {
+    if (counts[key]) categories.push({ key, label: SHOP_CATEGORY_LABELS[key], count: counts[key] });
+  }
+  for (const key of Object.keys(counts)) {
+    if (!SHOP_CATEGORY_LABELS[key]) {
+      const first = items.find((x) => x.category === key);
+      categories.push({ key, label: first?.category_label || key, count: counts[key] });
+    }
+  }
+  return json({
+    items,
+    categories,
+    total: items.length,
+    disclosure: SHOP_DISCLOSURE,
+    price_notice: SHOP_PRICE_NOTICE,
+  });
+}
+
+// --- 방문 통계 (경량 일별 카운터) ------------------------------------------
+
+async function handlePageView(request, env, ctx) {
+  try {
+    const body = await readJsonBody(request);
+    const p = String(body?.path || '/').slice(0, 120);
+    if (!p.startsWith('/') || p.startsWith('/api/')) return json({ ok: true });
+    const today = kstDateKey();
+    const cookies = parseCookies(request.headers.get('Cookie'));
+    let vid = String(cookies[VISITOR_COOKIE] || '');
+    let extra = {};
+    if (!/^[a-zA-Z0-9-]{8,40}$/.test(vid)) {
+      vid = crypto.randomUUID();
+      extra = { 'Set-Cookie': `${VISITOR_COOKIE}=${encodeURIComponent(vid)}; Path=/; SameSite=Lax; Max-Age=${365 * 86400}` };
+    }
+    // 요청 응답을 블로킹하지 않도록 D1 기록은 ctx.waitUntil 로 비동기 실행 (로컬 하네스처럼 ctx 가 없으면 동기 대기)
+    const record = (async () => {
+      await env.DB.prepare(
+        "INSERT INTO page_views (pv_date, pv_views, pv_visitors, updated_at) VALUES (?, 1, 0, datetime('now')) ON CONFLICT(pv_date) DO UPDATE SET pv_views = pv_views + 1, updated_at = datetime('now')"
+      ).bind(today).run();
+      const ins = await env.DB.prepare('INSERT OR IGNORE INTO visitor_days (vd_date, vd_vid) VALUES (?, ?)').bind(today, vid).run();
+      if (Number(ins?.meta?.changes || 0) > 0) {
+        await env.DB.prepare('UPDATE page_views SET pv_visitors = pv_visitors + 1 WHERE pv_date = ?').bind(today).run();
+      }
+    })();
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(record.catch((e) => console.error('pageview record:', e)));
+      return json({ ok: true }, 200, extra);
+    }
+    await record;
+    return json({ ok: true }, 200, extra);
+  } catch (e) {
+    console.error('pageview:', e);
+    return json({ ok: false }, 200);
+  }
+}
+
+// --- 배너 · 팝업 · 공지 ---------------------------------------------------
+
+function bannerInDateRange(b, today) {
+  if (!b) return false;
+  if (b.bn_start_at && String(b.bn_start_at) > today) return false;
+  if (b.bn_end_at && String(b.bn_end_at) < today) return false;
+  return true;
+}
+
+async function handlePublicBanners(env) {
+  const today = kstDateKey();
+  const { results } = await env.DB.prepare(
+    'SELECT bn_id, bn_type, bn_title, bn_content, bn_link, bn_link_label, bn_start_at, bn_end_at, bn_sort FROM banners WHERE bn_active = 1 ORDER BY bn_sort ASC, bn_id DESC'
+  ).all();
+  const rows = (results || []).filter((b) => bannerInDateRange(b, today));
+  return json({
+    popups: rows.filter((b) => b.bn_type === 'popup'),
+    strip: rows.find((b) => b.bn_type === 'strip') || null,
+    today,
+  });
+}
+
+function normBannerBody(b, existing) {
+  const pick = (k, max) => (b && b[k] !== undefined ? String(b[k] ?? '').trim().slice(0, max) : String(existing?.[k] ?? ''));
+  const dateOk = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '');
+  const typeRaw = b && b.bn_type !== undefined ? String(b.bn_type) : String(existing?.bn_type || 'popup');
+  return {
+    bn_type: typeRaw === 'strip' ? 'strip' : 'popup',
+    bn_title: pick('bn_title', 120),
+    bn_content: pick('bn_content', 2000),
+    bn_link: pick('bn_link', 300),
+    bn_link_label: pick('bn_link_label', 40),
+    bn_start_at: dateOk(pick('bn_start_at', 10)),
+    bn_end_at: dateOk(pick('bn_end_at', 10)),
+    bn_active: b && b.bn_active !== undefined ? (Number(b.bn_active) ? 1 : 0) : Number(existing?.bn_active ?? 1),
+    bn_sort: b && b.bn_sort !== undefined ? Number(b.bn_sort) || 0 : Number(existing?.bn_sort || 0),
+  };
+}
+
+async function handleAdminListBanners(request, env) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const { results } = await env.DB.prepare('SELECT * FROM banners ORDER BY bn_type ASC, bn_sort ASC, bn_id DESC').all();
+  const s = await loadSettingsMap(env);
+  const fid = Number(s.hero_fixed_wr_id || 0);
+  let hero_fixed = null;
+  if (fid > 0) {
+    hero_fixed = await env.DB.prepare('SELECT wr_id, wr_subject, wr_artist, ca_name, wr_youtube_id FROM posts WHERE wr_id = ?').bind(fid).first();
+  }
+  return json({ banners: results || [], hero_fixed: hero_fixed || null, hero_fixed_wr_id: fid || '' });
+}
+
+async function handleAdminCreateBanner(request, env) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const b = await readJsonBody(request);
+  if (!b) return json({ error: '잘못된 요청입니다.' }, 400);
+  const v = normBannerBody(b, null);
+  if (!v.bn_title && !v.bn_content) return json({ error: '제목 또는 내용을 입력하세요.' }, 400);
+  if (v.bn_link && !/^(https?:\/\/|\/)/.test(v.bn_link)) return json({ error: '링크는 https:// 또는 / 로 시작해야 합니다.' }, 400);
+  if (v.bn_start_at && v.bn_end_at && v.bn_start_at > v.bn_end_at) return json({ error: '노출 시작일이 종료일보다 늦습니다.' }, 400);
+  const res = await env.DB.prepare(
+    'INSERT INTO banners (bn_type, bn_title, bn_content, bn_link, bn_link_label, bn_start_at, bn_end_at, bn_active, bn_sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(v.bn_type, v.bn_title, v.bn_content, v.bn_link, v.bn_link_label, v.bn_start_at, v.bn_end_at, v.bn_active, v.bn_sort).run();
+  const newId = res.meta.last_row_id;
+  if (v.bn_type === 'strip' && v.bn_active) {
+    await env.DB.prepare("UPDATE banners SET bn_active = 0 WHERE bn_type = 'strip' AND bn_id != ?").bind(newId).run();
+  }
+  await logAudit(env, adminAuth.user.mb_id, 'banner', `배너 추가: #${newId} ${v.bn_type} ${v.bn_title}`.slice(0, 200));
+  return json({ ok: true, bn_id: newId }, 201);
+}
+
+async function handleAdminUpdateBanner(request, env, bnId) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const existing = await env.DB.prepare('SELECT * FROM banners WHERE bn_id = ?').bind(bnId).first();
+  if (!existing) return json({ error: '배너를 찾을 수 없습니다.' }, 404);
+  const b = await readJsonBody(request);
+  const v = normBannerBody(b, existing);
+  if (!v.bn_title && !v.bn_content) return json({ error: '제목 또는 내용을 입력하세요.' }, 400);
+  if (v.bn_link && !/^(https?:\/\/|\/)/.test(v.bn_link)) return json({ error: '링크는 https:// 또는 / 로 시작해야 합니다.' }, 400);
+  if (v.bn_start_at && v.bn_end_at && v.bn_start_at > v.bn_end_at) return json({ error: '노출 시작일이 종료일보다 늦습니다.' }, 400);
+  await env.DB.prepare(
+    "UPDATE banners SET bn_type=?, bn_title=?, bn_content=?, bn_link=?, bn_link_label=?, bn_start_at=?, bn_end_at=?, bn_active=?, bn_sort=?, updated_at=datetime('now') WHERE bn_id=?"
+  ).bind(v.bn_type, v.bn_title, v.bn_content, v.bn_link, v.bn_link_label, v.bn_start_at, v.bn_end_at, v.bn_active, v.bn_sort, bnId).run();
+  if (v.bn_type === 'strip' && v.bn_active) {
+    await env.DB.prepare("UPDATE banners SET bn_active = 0 WHERE bn_type = 'strip' AND bn_id != ?").bind(bnId).run();
+  }
+  await logAudit(env, adminAuth.user.mb_id, 'banner', `배너 수정: #${bnId} ${v.bn_type} active=${v.bn_active}`.slice(0, 200));
+  return json({ ok: true, bn_id: bnId });
+}
+
+async function handleAdminDeleteBanner(request, env, bnId) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  await env.DB.prepare('DELETE FROM banners WHERE bn_id = ?').bind(bnId).run();
+  await logAudit(env, adminAuth.user.mb_id, 'banner', `배너 삭제: #${bnId}`);
+  return json({ ok: true });
+}
+
+// --- 관리자: 게시판 전체 목록 (숨김 포함) ---------------------------------
+
+async function handleAdminListBoards(request, env) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const { results } = await env.DB.prepare(
+    'SELECT b.*, (SELECT COUNT(*) FROM posts p WHERE p.bo_table = b.bo_table) AS post_count FROM boards b ORDER BY b.bo_order ASC, b.rowid ASC'
+  ).all();
+  return json({ boards: results || [] });
+}
+
+// --- 관리자: 외부 키 · 광고 연동 상태 (시크릿 평문은 절대 반환하지 않음) ----
+
+async function handleAdminIntegrations(request, env, url) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const oauth = {};
+  for (const p of OAUTH_PROVIDERS) {
+    const c = oauthCreds(env, p);
+    oauth[p] = {
+      key: p,
+      label: OAUTH_LABELS[p],
+      configured: isOAuthConfigured(env, p),
+      client_id_set: Boolean(c.clientId),
+      client_secret_set: Boolean(c.clientSecret),
+      redirect_uri: oauthRedirectUri(url, p),
+      env_keys: OAUTH_ENV_KEYS[p],
+    };
+  }
+  const s = await loadSettingsMap(env);
+  const has = (k) => Boolean(String(env[k] || '').trim());
+  return json({
+    origin: url.origin,
+    oauth,
+    turnstile: {
+      configured: has('TURNSTILE_SITE_KEY') && has('TURNSTILE_SECRET_KEY'),
+      site_key_set: has('TURNSTILE_SITE_KEY'),
+      secret_key_set: has('TURNSTILE_SECRET_KEY'),
+      env_keys: ['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY'],
+    },
+    kakao_js: { configured: has('KAKAO_JS_KEY'), env_keys: ['KAKAO_JS_KEY'] },
+    resend: { configured: has('RESEND_API_KEY'), from_set: has('RESEND_FROM'), env_keys: ['RESEND_API_KEY', 'RESEND_FROM'] },
+    youtube_api: { configured: has('YOUTUBE_API_KEY'), env_keys: ['YOUTUBE_API_KEY'] },
+    agent_api: { configured: has('AGENT_API_KEYS'), env_keys: ['AGENT_API_KEYS'] },
+    ads: {
+      adsense_enabled: s.adsense_enabled || '0',
+      adsense_client: s.adsense_client || '',
+      adsense_slot_top: s.adsense_slot_top || '',
+      adsense_slot_bottom: s.adsense_slot_bottom || '',
+      coupang_enabled: s.coupang_enabled || '0',
+      coupang_partner_id: s.coupang_partner_id || '',
+      coupang_banner_id: s.coupang_banner_id || '',
+      ga4_enabled: s.ga4_enabled || '0',
+      ga4_id: s.ga4_id || '',
+    },
+  });
+}
+
+// --- 관리자: 방문자 · 인기곡 통계 대시보드 ---------------------------------
+
+async function handleAdminAnalytics(request, env) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const days = [];
+  for (let i = 13; i >= 0; i--) {
+    days.push(new Date(Date.now() - i * 86400000 + 9 * 3600000).toISOString().slice(0, 10));
+  }
+  const from = days[0];
+  const today = days[days.length - 1];
+  const [pvRes, songsRes, kwRes, summaryRes, genreRes, boardRes] = await Promise.all([
+    env.DB.prepare('SELECT pv_date, pv_views, pv_visitors FROM page_views WHERE pv_date >= ? ORDER BY pv_date ASC').bind(from).all(),
+    env.DB.prepare(
+      "SELECT wr_id, wr_subject, wr_artist, ca_name, wr_hit, COALESCE(play_count, 0) AS play_count, COALESCE(like_count, 0) AS like_count FROM posts WHERE bo_table = 'music' AND status = 'active' AND wr_status = 'published' ORDER BY (wr_hit + COALESCE(play_count, 0) * 2) DESC, wr_hit DESC LIMIT 10"
+    ).all(),
+    env.DB.prepare("SELECT keyword, COUNT(*) AS cnt FROM search_logs WHERE created_at >= datetime('now', '-30 days') GROUP BY keyword ORDER BY cnt DESC, MAX(sl_id) DESC LIMIT 10").all(),
+    env.DB.prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM members) AS total_members,
+        (SELECT COUNT(*) FROM members WHERE created_at >= datetime('now', '-7 days')) AS new_members_7d,
+        (SELECT COUNT(*) FROM members WHERE created_at >= datetime('now', '-30 days')) AS new_members_30d,
+        (SELECT COUNT(*) FROM posts) AS total_posts,
+        (SELECT COUNT(*) FROM posts WHERE created_at >= datetime('now', '-7 days')) AS posts_7d,
+        (SELECT COUNT(*) FROM comments) AS total_comments,
+        (SELECT COUNT(*) FROM comments WHERE created_at >= datetime('now', '-7 days')) AS comments_7d,
+        (SELECT COALESCE(SUM(wr_hit), 0) FROM posts) AS total_views,
+        (SELECT COUNT(*) FROM shop_items WHERE is_visible = 1) AS shop_items`
+    ).first(),
+    env.DB.prepare("SELECT COALESCE(NULLIF(ca_name, ''), '미분류') AS name, COUNT(*) AS cnt FROM posts WHERE bo_table = 'music' AND status = 'active' AND wr_status = 'published' GROUP BY name ORDER BY cnt DESC").all(),
+    env.DB.prepare('SELECT bo_table AS name, COUNT(*) AS cnt FROM posts GROUP BY bo_table ORDER BY cnt DESC').all(),
+  ]);
+  const byDate = {};
+  for (const r of pvRes.results || []) byDate[r.pv_date] = r;
+  const daily = days.map((d) => ({ date: d, views: Number(byDate[d]?.pv_views || 0), visitors: Number(byDate[d]?.pv_visitors || 0) }));
+  const totals14 = daily.reduce((a, d) => ({ views: a.views + d.views, visitors: a.visitors + d.visitors }), { views: 0, visitors: 0 });
+  const todayRow = daily[daily.length - 1] || { views: 0, visitors: 0 };
+  const s = summaryRes || {};
+  return json({
+    today,
+    range: { from, to: today },
+    daily,
+    totals_14d: totals14,
+    today_stats: todayRow,
+    top_songs: songsRes.results || [],
+    top_keywords: kwRes.results || [],
+    summary: {
+      total_members: Number(s.total_members || 0),
+      new_members_7d: Number(s.new_members_7d || 0),
+      new_members_30d: Number(s.new_members_30d || 0),
+      total_posts: Number(s.total_posts || 0),
+      posts_7d: Number(s.posts_7d || 0),
+      total_comments: Number(s.total_comments || 0),
+      comments_7d: Number(s.comments_7d || 0),
+      total_views: Number(s.total_views || 0),
+      shop_items: Number(s.shop_items || 0),
+    },
+    genres: genreRes.results || [],
+    boards: boardRes.results || [],
+  });
+}
+
+// --- 보안: IP 차단 --------------------------------------------------------
+
+async function blockIfBlockedIp(request, env, where) {
+  try {
+    const ip = clientIp(request);
+    if (!ip || ip === 'unknown') return null;
+    const row = await env.DB.prepare('SELECT bi_id FROM blocked_ips WHERE bi_ip = ?').bind(ip).first();
+    if (!row) return null;
+    let mbId = 'guest';
+    try { const auth = await getCurrentUser(request, env); if (auth) mbId = auth.user.mb_id; } catch (e) {}
+    await logAudit(env, mbId, 'ip_blocked', `${where} ip=${ip}`.slice(0, 200));
+    return json({ error: '접근이 차단된 IP입니다.' }, 403);
+  } catch (e) {
+    return null;
+  }
+}
+
+async function handleAdminListBlockedIps(request, env) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const { results } = await env.DB.prepare('SELECT bi_id, bi_ip, bi_reason, created_at FROM blocked_ips ORDER BY bi_id DESC LIMIT 300').all();
+  return json({ blocked_ips: results || [] });
+}
+
+async function handleAdminAddBlockedIp(request, env) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const b = await readJsonBody(request);
+  const ip = String(b?.ip || '').trim().slice(0, 45);
+  const reason = String(b?.reason || '').trim().slice(0, 200);
+  if (!/^[0-9a-fA-F:.]{3,45}$/.test(ip)) return json({ error: '올바른 IP 주소(IPv4/IPv6)를 입력하세요.' }, 400);
+  const res = await env.DB.prepare('INSERT OR IGNORE INTO blocked_ips (bi_ip, bi_reason) VALUES (?, ?)').bind(ip, reason).run();
+  if (Number(res?.meta?.changes || 0) === 0) return json({ error: '이미 차단 목록에 있는 IP입니다.' }, 409);
+  await logAudit(env, adminAuth.user.mb_id, 'blocked_ip', `IP 차단 추가: ${ip} ${reason}`.slice(0, 200));
+  return json({ ok: true }, 201);
+}
+
+async function handleAdminDeleteBlockedIp(request, env, biId) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  await env.DB.prepare('DELETE FROM blocked_ips WHERE bi_id = ?').bind(biId).run();
+  await logAudit(env, adminAuth.user.mb_id, 'blocked_ip', `IP 차단 해제: #${biId}`);
+  return json({ ok: true });
+}
+
+// --- 관리자: 장비샵 상품 CRUD ----------------------------------------------
+
+async function handleAdminListShop(request, env) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const { results } = await env.DB.prepare('SELECT * FROM shop_items ORDER BY sort_order ASC, si_id ASC').all();
+  const s = await loadSettingsMap(env);
+  return json({ items: results || [], disclosure: SHOP_DISCLOSURE, price_notice: SHOP_PRICE_NOTICE, coupang_partner_id: s.coupang_partner_id || '' });
+}
+
+function normShopBody(b, existing) {
+  const pick = (k, max) => (b && b[k] !== undefined ? String(b[k] ?? '').trim().slice(0, max) : String(existing?.[k] ?? ''));
+  const cat = pick('category', 30) || 'headphones';
+  return {
+    category: cat,
+    category_label: SHOP_CATEGORY_LABELS[cat] || pick('category_label', 60) || cat,
+    name: pick('name', 200),
+    price: Math.max(0, Math.round(Number(b?.price !== undefined ? b.price : existing?.price || 0) || 0)),
+    price_note: pick('price_note', 300),
+    rating: Math.max(0, Math.min(5, Number(b?.rating !== undefined ? b.rating : existing?.rating || 0) || 0)),
+    review_count: Math.max(0, Math.round(Number(b?.review_count !== undefined ? b.review_count : existing?.review_count || 0) || 0)),
+    delivery: pick('delivery', 60),
+    affiliate_url: pick('affiliate_url', 500),
+    image_url: pick('image_url', 500),
+    tagline: pick('tagline', 300),
+    sort_order: b && b.sort_order !== undefined ? Number(b.sort_order) || 0 : Number(existing?.sort_order || 0),
+    is_visible: b && b.is_visible !== undefined ? (Number(b.is_visible) ? 1 : 0) : Number(existing?.is_visible ?? 1),
+  };
+}
+
+async function handleAdminCreateShopItem(request, env) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const b = await readJsonBody(request);
+  if (!b) return json({ error: '잘못된 요청입니다.' }, 400);
+  const v = normShopBody(b, null);
+  if (!v.name) return json({ error: '상품명을 입력하세요.' }, 400);
+  if (!/^(https?:\/\/|\/)/.test(v.affiliate_url)) return json({ error: '제휴 링크(affiliate_url)는 https:// 로 시작해야 합니다.' }, 400);
+  let slug = String(b.si_slug || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 60);
+  if (!slug) slug = `item-${Date.now().toString(36)}`;
+  const exist = await env.DB.prepare('SELECT si_id FROM shop_items WHERE si_slug = ?').bind(slug).first();
+  if (exist) slug = `${slug}-${Date.now().toString(36).slice(-4)}`;
+  if (!b.sort_order && b.sort_order !== 0) {
+    const mx = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM shop_items').first();
+    v.sort_order = Number(mx?.m || 0) + 1;
+  }
+  const res = await env.DB.prepare(
+    'INSERT INTO shop_items (si_slug, category, category_label, name, price, price_note, rating, review_count, delivery, affiliate_url, image_url, tagline, sort_order, is_visible) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(slug, v.category, v.category_label, v.name, v.price, v.price_note, v.rating, v.review_count, v.delivery, v.affiliate_url, v.image_url, v.tagline, v.sort_order, v.is_visible).run();
+  await logAudit(env, adminAuth.user.mb_id, 'shop', `상품 추가: ${v.name}`.slice(0, 200));
+  return json({ ok: true, si_id: res.meta.last_row_id, si_slug: slug }, 201);
+}
+
+async function handleAdminUpdateShopItem(request, env, siId) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const existing = await env.DB.prepare('SELECT * FROM shop_items WHERE si_id = ?').bind(siId).first();
+  if (!existing) return json({ error: '상품을 찾을 수 없습니다.' }, 404);
+  const b = await readJsonBody(request);
+  const v = normShopBody(b, existing);
+  if (!v.name) return json({ error: '상품명을 입력하세요.' }, 400);
+  if (!/^(https?:\/\/|\/)/.test(v.affiliate_url)) return json({ error: '제휴 링크(affiliate_url)는 https:// 로 시작해야 합니다.' }, 400);
+  await env.DB.prepare(
+    "UPDATE shop_items SET category=?, category_label=?, name=?, price=?, price_note=?, rating=?, review_count=?, delivery=?, affiliate_url=?, image_url=?, tagline=?, sort_order=?, is_visible=?, updated_at=datetime('now') WHERE si_id=?"
+  ).bind(v.category, v.category_label, v.name, v.price, v.price_note, v.rating, v.review_count, v.delivery, v.affiliate_url, v.image_url, v.tagline, v.sort_order, v.is_visible, siId).run();
+  await logAudit(env, adminAuth.user.mb_id, 'shop', `상품 수정: #${siId} ${v.name}`.slice(0, 200));
+  return json({ ok: true, si_id: siId });
+}
+
+async function handleAdminDeleteShopItem(request, env, siId) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const existing = await env.DB.prepare('SELECT si_id, name FROM shop_items WHERE si_id = ?').bind(siId).first();
+  if (!existing) return json({ error: '상품을 찾을 수 없습니다.' }, 404);
+  await env.DB.prepare('DELETE FROM shop_items WHERE si_id = ?').bind(siId).run();
+  await logAudit(env, adminAuth.user.mb_id, 'shop', `상품 삭제: #${siId} ${existing.name}`.slice(0, 200));
+  return json({ ok: true });
+}
+
+// --- 관리자: 원클릭 백업 (JSON 다운로드 · 민감 정보 절대 제외) ---------------
+
+async function handleAdminBackup(request, env) {
+  const adminAuth = await requireAdmin(request, env);
+  if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const tables = ['boards', 'posts', 'artists', 'site_settings', 'shop_items', 'banners', 'blocked_ips', 'banned_words'];
+  const data = {};
+  for (const t of tables) {
+    try {
+      const { results } = await env.DB.prepare(`SELECT * FROM ${t}`).all();
+      data[t] = results || [];
+    } catch (e) {
+      data[t] = [];
+    }
+  }
+  // 시크릿성 설정 키는 절대 내보내지 않는다 (비밀번호 해시·세션 토큰·OAuth 시크릿이 든 테이블도 제외)
+  data.site_settings = (data.site_settings || []).filter((r) => !/secret|token|password|api_key/i.test(String(r.setting_key || '')));
+  const stamp = new Date(Date.now() + 9 * 3600000).toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const payload = {
+    meta: {
+      exported_at: new Date().toISOString(),
+      app_version: APP_VERSION,
+      tables: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.length])),
+      note: 'OMP 원클릭 백업 — 비밀번호 해시·세션 토큰·OAuth 시크릿·member_oauth·sessions·members 는 포함하지 않았습니다.',
+    },
+    data,
+  };
+  await logAudit(env, adminAuth.user.mb_id, 'backup', `백업 다운로드 (${Object.keys(data).join(', ')})`.slice(0, 300));
+  return new Response(JSON.stringify(payload, null, 2), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="omp-backup-${stamp}.json"`,
+      'Cache-Control': 'no-store',
+      ...SECURITY_HEADERS,
+    },
+  });
 }
