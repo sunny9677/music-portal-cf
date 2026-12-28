@@ -2,6 +2,16 @@
 
 Cloudflare **Workers + D1 무료 플랜** 기준. 제미나이 v3.1(2단 포털 홈 디자인·동라디오·게시판 스킨·승인제)을 기반으로 그누보드7 스타일의 모듈(회원·게시판·관리자·댓글·좋아요·쪽지)을 완성한 버전입니다.
 
+## v4.9 회원관리 풀세트 업그레이드
+1. **아이디 찾기 · 비밀번호 재설정** — `/login` 아래 `아이디 찾기`/`비밀번호 찾기`, `/reset-password?token=` 페이지. API: `POST /api/auth/find-id`(마스킹된 아이디만), `POST /api/auth/request-reset`(30분 1회용 토큰, `RESEND_API_KEY` 설정 시 Resend 발송 / 미설정 시 안내 문구만, 원문 토큰 미노출), `POST /api/auth/reset-password`(새 비밀번호 + 잠금 카운터 초기화 + 기존 세션 제거).
+2. **회원 팝업 메뉴** — 닉네임/아이콘을 누르면 흰색 둥근 카드 메뉴(게시글보기 · 1:1 채팅 · 쪽지보내기 · 프로필 신고하기 · 차단하기). `GET /api/members/:id/posts`, `POST /api/members/:id/report`, `POST /api/members/:id/block`, `GET /api/me/blocks`. 차단한 회원의 글·댓글은 목록/상세에서 숨김·접힘 처리. 프로필 페이지 `/member/:mb_id/posts`.
+3. **1:1 채팅** — `/messages?tab=chat[&to=:mb_id]`, D1 `direct_chats`/`chat_messages`. 대화 화면이 열려 있을 때만 3초 폴링, 안 읽은 채팅 배지. API: `GET /api/chats`, `GET/POST /api/chats/:peer/messages`.
+4. **포인트 & 등급** — `point_logs` 에 `ref_type`/`ref_id` 추가(멱등 유니크 인덱스). 출석 +10P(하루 1회 KST) · 글 +20P · 댓글 +5P · 좋아요 받기 +2P. My Page(`/account`)에 포인트 내역·적립 안내. 레벨 배지: 운영진(`mb_level>=10`) `S`(빨강), 일반 `1~9`(파랑).
+5. **회원 아이콘 16종** — `members.mb_icon`, `/account` 아이콘 선택기(`POST /api/me/icon`), 헤더·게시글·댓글·채팅·팝업에 표시.
+6. **관리자 회원 관리** — `/admin?tab=members`: 검색 · 아이콘/배지/글·댓글 수 · 잠금 상태/최근 로그인, 포인트 증감+사유(`point_delta`/`point_reason`), 레벨/상태/메모 저장, 잠금 해제(`POST /api/admin/members/:id/unlock`), 1회용 재설정 링크 발급(`POST /api/admin/members/:id/reset-link`), 회원 신고 내역(`GET/PATCH /api/admin/member-reports`).
+7. **무손실 스키마** — Worker 첫 API 요청 시 `ensureSchema()` 가 `CREATE TABLE IF NOT EXISTS`/누락 컬럼 `ALTER TABLE ADD COLUMN` 만 멱등 적용. `migrate_v49.sql` 참고. `POST /api/admin/migrate` 로 관리자 확인 가능.
+
+
 ## v4.0에서 새로 들어간 것
 1. **쪽지(내부 메시지)** — 받은/보낸 쪽지함, 쪽지 쓰기(아이디·닉네임 자동완성), 읽음 처리, 답장, 삭제(보낸이·받은이 각각), 헤더 안 읽은 쪽지 배지. API: `GET/POST /api/messages`, `GET/DELETE /api/messages/:id`, `GET /api/messages/unread`, `GET /api/members/search?q=`
 2. **그누보드형 기능 확장** — 스크랩(`POST /api/scraps/:id`, 내 음악 탭), 신고(글·댓글, 중복 방지), 문의하기 폼(`POST /api/contact`), 인기 검색어(최근 7일, `POST /api/search/log`, `GET /api/search/popular`), 포인트 내역.
