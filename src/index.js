@@ -15,7 +15,7 @@
  *   · D1 스키마는 ensureSchema() 가 요청 시 1회 멱등(idempotent) 적용 — 기존 데이터 무손실
  */
 
-const APP_VERSION = '5.2';
+const APP_VERSION = '5.3';
 const SESSION_COOKIE = 'mp_session';
 const SESSION_DAYS = 7;
 const PBKDF2_ITERATIONS = 100000;
@@ -212,7 +212,7 @@ function ensureSchema(env) {
       //   → 콜드 스타트(isolate 재시작)마다 DDL·ALTER 수십 개를 직렬 실행하던 병목 제거
       try {
         const ver = await db.prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'schema_version'").first();
-        if (ver && Number(ver.setting_value) >= 52) return;
+        if (ver && Number(ver.setting_value) >= 53) return;
       } catch (e) { /* site_settings 미존재(신규 DB) → 아래 전체 적용 */ }
 
       const ddl = [
@@ -423,7 +423,12 @@ function ensureSchema(env) {
           mo_bank_info TEXT NOT NULL DEFAULT '',
           paid_at TEXT,
           paid_by TEXT,
-          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          payment_method TEXT NOT NULL DEFAULT 'bank',
+          mo_points INTEGER NOT NULL DEFAULT 0,
+          mo_pay_amount INTEGER NOT NULL DEFAULT 0,
+          cash_receipt_type TEXT NOT NULL DEFAULT '',
+          cash_receipt_no TEXT NOT NULL DEFAULT ''
         )`,
         `CREATE INDEX IF NOT EXISTS idx_market_orders_mb ON market_orders(mb_id, mo_id DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_market_orders_status ON market_orders(mo_status, mo_id DESC)`,
@@ -453,6 +458,7 @@ function ensureSchema(env) {
           pr_linked_id INTEGER,
           handled_by TEXT,
           handled_at TEXT,
+          pr_payment_method TEXT NOT NULL DEFAULT '',
           created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )`,
         `CREATE INDEX IF NOT EXISTS idx_promote_requests_status ON promote_requests(pr_status, pr_id DESC)`,
@@ -475,6 +481,13 @@ function ensureSchema(env) {
         ['point_logs', 'ref_id', "ALTER TABLE point_logs ADD COLUMN ref_id TEXT NOT NULL DEFAULT ''"],
         ['boards', 'bo_order', 'ALTER TABLE boards ADD COLUMN bo_order INTEGER NOT NULL DEFAULT 0'],
         ['boards', 'bo_hidden', 'ALTER TABLE boards ADD COLUMN bo_hidden INTEGER NOT NULL DEFAULT 0'],
+        // v5.3: 결제수단 7종 · 포인트 결제 · 현금영수증 (기존 주문은 무통장 입금으로 보존)
+        ['market_orders', 'payment_method', "ALTER TABLE market_orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'bank'"],
+        ['market_orders', 'mo_points', 'ALTER TABLE market_orders ADD COLUMN mo_points INTEGER NOT NULL DEFAULT 0'],
+        ['market_orders', 'mo_pay_amount', 'ALTER TABLE market_orders ADD COLUMN mo_pay_amount INTEGER NOT NULL DEFAULT 0'],
+        ['market_orders', 'cash_receipt_type', "ALTER TABLE market_orders ADD COLUMN cash_receipt_type TEXT NOT NULL DEFAULT ''"],
+        ['market_orders', 'cash_receipt_no', "ALTER TABLE market_orders ADD COLUMN cash_receipt_no TEXT NOT NULL DEFAULT ''"],
+        ['promote_requests', 'pr_payment_method', "ALTER TABLE promote_requests ADD COLUMN pr_payment_method TEXT NOT NULL DEFAULT ''"],
       ];
       const tables = [...new Set(columnSpecs.map((c) => c[0]))];
       const info = await Promise.all(tables.map((t) => db.prepare(`PRAGMA table_info(${t})`).all().catch(() => ({ results: [] }))));
@@ -532,8 +545,16 @@ function ensureSchema(env) {
           await db.batch(stmts);
         }
       } catch (e) { console.error('v52 seed:', e); }
+      // v5.3: 결제수단 7종 · 포인트 결제 기본 설정 (이미 값이 있으면 보존)
       try {
-        await db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('schema_version', '52', datetime('now'))").run();
+        await db.batch([
+          db.prepare("INSERT OR IGNORE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('payment_methods', ?, datetime('now'))").bind(JSON.stringify(DEFAULT_PAYMENT_METHODS)),
+          db.prepare("INSERT OR IGNORE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('point_min', '100', datetime('now'))"),
+          db.prepare("INSERT OR IGNORE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('point_max_ratio', '100', datetime('now'))"),
+        ]);
+      } catch (e) { console.error('v53 payment settings seed:', e); }
+      try {
+        await db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('schema_version', '53', datetime('now'))").run();
       } catch (e) { console.error('schema_version:', e); }
     })().catch((e) => { schemaPromises.delete(db); throw e; });
     schemaPromises.set(db, p);
@@ -2669,6 +2690,10 @@ async function loadSettingsMap(env) {
     bank_account: '',
     bank_holder: '',
     promote_slots: '[]',
+    // v5.3: 결제수단 7종 ON/OFF · 포인트 결제 설정
+    payment_methods: JSON.stringify(DEFAULT_PAYMENT_METHODS),
+    point_min: '100',
+    point_max_ratio: '100',
   };
   for (const r of results || []) map[r.setting_key] = r.setting_value;
   return map;
@@ -2791,7 +2816,7 @@ async function handleAdminUpdateSettings(request, env) {
   if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
   const body = await readJsonBody(request);
   if (!body) return json({ error: '잘못된 요청입니다.' }, 400);
-  const allowedKeys = ['site_name', 'site_operator', 'seo_title', 'seo_description', 'adsense_enabled', 'adsense_client', 'adsense_slot_top', 'adsense_slot_bottom', 'coupang_enabled', 'coupang_partner_id', 'coupang_banner_id', 'ga4_enabled', 'ga4_id', 'hero_fixed_wr_id', 'nav_menu', 'shop_enabled', 'radio_autoplay', 'bank_name', 'bank_account', 'bank_holder', 'promote_slots'];
+  const allowedKeys = ['site_name', 'site_operator', 'seo_title', 'seo_description', 'adsense_enabled', 'adsense_client', 'adsense_slot_top', 'adsense_slot_bottom', 'coupang_enabled', 'coupang_partner_id', 'coupang_banner_id', 'ga4_enabled', 'ga4_id', 'hero_fixed_wr_id', 'nav_menu', 'shop_enabled', 'radio_autoplay', 'bank_name', 'bank_account', 'bank_holder', 'promote_slots', 'payment_methods', 'point_min', 'point_max_ratio'];
   const stmts = [];
   for (const key of allowedKeys) {
     if (body[key] === undefined) continue;
@@ -2807,6 +2832,22 @@ async function handleAdminUpdateSettings(request, env) {
     } else if (key === 'hero_fixed_wr_id') {
       const n = Number(body[key]);
       val = Number.isInteger(n) && n > 0 ? String(n) : '';
+    } else if (key === 'payment_methods') {
+      // v5.3: 결제수단별 ON/OFF (7종) — 최소 1종 이상 활성화 유지
+      let obj = null;
+      try { obj = typeof body[key] === 'string' ? JSON.parse(body[key]) : body[key]; } catch { obj = null; }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return json({ error: 'payment_methods 형식이 올바르지 않습니다.' }, 400);
+      const parsed = parsePaymentMethods(obj);
+      if (!PAYMENT_METHOD_KEYS.some((k) => parsed[k])) return json({ error: '결제수단은 최소 1개 이상 활성화해야 합니다.' }, 400);
+      val = JSON.stringify(parsed);
+    } else if (key === 'point_min') {
+      const n = Number(body[key]);
+      if (!Number.isFinite(n) || n < 0 || n > 1000000) return json({ error: '최소 사용 포인트는 0~1,000,000 사이의 숫자로 입력하세요.' }, 400);
+      val = String(Math.round(n));
+    } else if (key === 'point_max_ratio') {
+      const n = Number(body[key]);
+      if (!Number.isFinite(n) || n < 1 || n > 100) return json({ error: '최대 할인 비율은 1~100 사이의 숫자로 입력하세요.' }, 400);
+      val = String(Math.round(n));
     }
     stmts.push(
       env.DB.prepare(
@@ -4151,6 +4192,103 @@ function bankInfoFromSettings(s) {
   };
 }
 
+// =====================================================================
+// v5.3: 결제수단 7종 (Multi-Payment) · OMP 포인트 결제 · 현금영수증
+//   · 카드/카카오페이/네이버페이/토스페이/가상계좌 = PG 연동 구조 (TOSS_CLIENT_KEY · PORTONE_STORE_ID)
+//   · 무통장 입금 = 즉시 실사용 (관리자 계좌 + 현금영수증 신청)
+//   · OMP 포인트 = 즉시 실사용 (전액 즉시 paid · 부분 사용 · 취소 시 자동 환급)
+// =====================================================================
+
+const PAYMENT_METHOD_KEYS = ['card', 'kakaopay', 'naverpay', 'tosspay', 'bank', 'vbank', 'point'];
+const DEFAULT_PAYMENT_METHODS = { card: true, kakaopay: true, naverpay: true, tosspay: true, bank: true, vbank: true, point: true };
+const PAYMENT_METHODS = [
+  { key: 'card', icon: '💳', label: '신용·체크카드', desc: '국내 모든 카드사 · 토스페이먼츠 / 포트원 결제창', color: '#3182f6', color_text: '#ffffff', pg: ['toss', 'portone'], requires_pg: true },
+  { key: 'kakaopay', icon: '🟡', label: '카카오페이', desc: '카카오톡으로 간편 결제', color: '#fee500', color_text: '#191600', pg: ['toss', 'portone'], requires_pg: true },
+  { key: 'naverpay', icon: '🟢', label: '네이버페이', desc: '네이버페이 포인트·머니로 간편 결제', color: '#03c75a', color_text: '#ffffff', pg: ['portone', 'toss'], requires_pg: true },
+  { key: 'tosspay', icon: '🔵', label: '토스페이', desc: '토스 앱으로 간편 결제', color: '#3182f6', color_text: '#ffffff', pg: ['toss', 'portone'], requires_pg: true },
+  { key: 'bank', icon: '🏦', label: '무통장 입금', desc: '관리자 계좌로 입금 · 확인 후 다운로드 오픈', color: '#64748b', color_text: '#ffffff', pg: [], requires_pg: false },
+  { key: 'vbank', icon: '🏧', label: '실시간 계좌이체 · 가상계좌', desc: '입금 전용 가상계좌 발급 · 실시간 계좌이체', color: '#0ea5e9', color_text: '#ffffff', pg: ['toss', 'portone'], requires_pg: true },
+  { key: 'point', icon: '⭐', label: 'OMP 포인트', desc: '보유 포인트로 전액 결제 · 즉시 구매 확정', color: '#f5c518', color_text: '#23154e', pg: [], requires_pg: false },
+];
+const PAYMENT_METHOD_LABELS = Object.fromEntries(PAYMENT_METHODS.map((m) => [m.key, m.label]));
+const PG_NOT_CONFIGURED_MSG = 'PG 키 연동 전 — 무통장 입금 또는 포인트 결제를 이용해 주세요.';
+const CASH_RECEIPT_LABELS = { '': '미신청', personal: '개인 소득공제', business: '사업자 지출증빙' };
+
+function parsePaymentMethods(raw) {
+  let obj = {};
+  try { const p = typeof raw === 'string' ? JSON.parse(raw) : raw; if (p && typeof p === 'object' && !Array.isArray(p)) obj = p; } catch {}
+  const out = {};
+  for (const k of PAYMENT_METHOD_KEYS) {
+    const v = obj[k];
+    out[k] = v === undefined ? Boolean(DEFAULT_PAYMENT_METHODS[k]) : (v === true || v === 1 || v === '1' || v === 'true' || v === 'on');
+  }
+  return out;
+}
+
+function parsePointSettings(s) {
+  const minRaw = Number(s?.point_min);
+  const ratioRaw = Number(s?.point_max_ratio);
+  const min = Number.isFinite(minRaw) ? Math.max(0, Math.min(1000000, Math.round(minRaw))) : 100;
+  const max_ratio = Number.isFinite(ratioRaw) && ratioRaw >= 1 ? Math.max(1, Math.min(100, Math.round(ratioRaw))) : 100;
+  return { min, max_ratio };
+}
+
+function paymentGatewayStatus(env) {
+  const toss = Boolean(String(env?.TOSS_CLIENT_KEY || '').trim());
+  const portone = Boolean(String(env?.PORTONE_STORE_ID || '').trim());
+  return {
+    toss_configured: toss,
+    portone_configured: portone,
+    providers: {
+      toss: { key: 'toss', label: '토스페이먼츠', configured: toss, env_keys: ['TOSS_CLIENT_KEY', 'TOSS_SECRET_KEY'] },
+      portone: { key: 'portone', label: '포트원 (PortOne)', configured: portone, env_keys: ['PORTONE_STORE_ID', 'PORTONE_API_SECRET'] },
+    },
+  };
+}
+
+// 결제수단 메타 + PG 연동 상태 (시크릿 값은 절대 포함하지 않음 — 불리언만)
+function paymentMethodAvailability(env, s) {
+  const enabledMap = parsePaymentMethods(s.payment_methods);
+  const pg = paymentGatewayStatus(env);
+  return PAYMENT_METHODS.map((m) => {
+    const provider = m.requires_pg ? (m.pg.find((p) => pg.providers[p].configured) || '') : '';
+    const pg_ready = m.requires_pg ? Boolean(provider) : true;
+    const enabled = Boolean(enabledMap[m.key]);
+    return {
+      key: m.key, icon: m.icon, label: m.label, desc: m.desc, color: m.color, color_text: m.color_text || '',
+      requires_pg: m.requires_pg, enabled, pg_ready,
+      available: enabled && (!m.requires_pg || pg_ready),
+      pg_provider: provider,
+      pg_providers: m.pg,
+      pg_note: m.requires_pg && !pg_ready ? PG_NOT_CONFIGURED_MSG : '',
+    };
+  });
+}
+
+function buildPaymentsView(env, s, auth) {
+  const methods = paymentMethodAvailability(env, s);
+  const pointCfg = parsePointSettings(s);
+  const enabledMap = parsePaymentMethods(s.payment_methods);
+  const pg = paymentGatewayStatus(env);
+  return {
+    methods,
+    point: {
+      enabled: Boolean(enabledMap.point),
+      balance: auth ? Number(auth.user.mb_point || 0) : 0,
+      min: pointCfg.min,
+      max_ratio: pointCfg.max_ratio,
+      unit: 1,
+      unit_label: '1P = 1원',
+    },
+    pg: {
+      toss_configured: pg.toss_configured,
+      portone_configured: pg.portone_configured,
+      toss_label: pg.providers.toss.label,
+      portone_label: pg.providers.portone.label,
+    },
+  };
+}
+
 // 이미지 DataURL 보안 검증 — 형식(MIME) · 용량 · 매직 바이트(실제 파일 시그니처) 3중 확인
 function validateImageDataUrl(raw) {
   const s = String(raw || '').trim();
@@ -4502,7 +4640,14 @@ async function handleCartList(request, env) {
   }));
   const total = items.reduce((a, it) => a + it.subtotal, 0);
   const count = items.reduce((a, it) => a + Number(it.quantity || 0), 0);
-  return json({ items, total, count, bank: bankInfoFromSettings(s), toss_configured: Boolean(String(env.TOSS_CLIENT_KEY || '').trim()) });
+  const payments = buildPaymentsView(env, s, auth);
+  return json({
+    items, total, count,
+    bank: bankInfoFromSettings(s),
+    toss_configured: Boolean(String(env.TOSS_CLIENT_KEY || '').trim()),
+    portone_configured: Boolean(String(env.PORTONE_STORE_ID || '').trim()),
+    payments,
+  });
 }
 
 async function handleCartAdd(request, env) {
@@ -4561,8 +4706,95 @@ async function handleOrderCreate(request, env) {
   const items = (cart || []).filter((it) => !Number(it.is_hidden));
   if (!items.length) return json({ error: '장바구니가 비어 있습니다.' }, 400);
   const total = items.reduce((a, it) => a + Number(it.ap_price || 0) * Number(it.quantity || 1), 0);
+
   const s = await loadSettingsMap(env);
   const bank = bankInfoFromSettings(s);
+  const enabledMap = parsePaymentMethods(s.payment_methods);
+  const pg = paymentGatewayStatus(env);
+  const pointCfg = parsePointSettings(s);
+
+  // v5.3: 결제수단 검증 (7종)
+  const methodKey = String(b.payment_method || 'bank').trim().toLowerCase();
+  const methodMeta = PAYMENT_METHODS.find((m) => m.key === methodKey);
+  if (!methodMeta) return json({ error: '지원하지 않는 결제수단입니다.' }, 400);
+  if (!enabledMap[methodKey]) {
+    return json({ error: `현재 사용할 수 없는 결제수단입니다: ${methodMeta.label}. 다른 결제수단을 선택해 주세요.`, code: 'PAYMENT_DISABLED' }, 400);
+  }
+  let pgProvider = '';
+  if (methodMeta.requires_pg) {
+    pgProvider = methodMeta.pg.find((p) => pg.providers[p].configured) || '';
+    if (!pgProvider) {
+      return json({
+        error: PG_NOT_CONFIGURED_MSG,
+        code: 'PG_NOT_CONFIGURED',
+        method: methodKey,
+        fallback: ['bank', 'point'].filter((k) => enabledMap[k]),
+      }, 400);
+    }
+  }
+
+  // v5.3: OMP 포인트 — 전액(point) 또는 부분 사용
+  const fresh = await env.DB.prepare('SELECT mb_point FROM members WHERE mb_id = ?').bind(auth.user.mb_id).first();
+  const balance = Number(fresh?.mb_point || 0);
+  let usePoints = 0;
+  if (b.use_points !== undefined && b.use_points !== null && b.use_points !== '') {
+    usePoints = Number(b.use_points);
+    if (!Number.isFinite(usePoints) || usePoints < 0 || Math.round(usePoints) !== usePoints) {
+      return json({ error: '사용 포인트는 0 이상의 정수로 입력하세요.', code: 'POINT_INVALID' }, 400);
+    }
+    usePoints = Math.round(usePoints);
+  }
+  const maxByRatio = Math.floor(total * pointCfg.max_ratio / 100);
+  if (methodKey === 'point') {
+    if (maxByRatio < total) {
+      return json({ error: `포인트 최대 할인 비율(${pointCfg.max_ratio}%) 설정으로 전액 포인트 결제를 사용할 수 없습니다.`, code: 'POINT_RATIO_LIMIT' }, 400);
+    }
+    usePoints = total;
+  }
+  if (usePoints > 0) {
+    if (!enabledMap.point) return json({ error: '포인트 결제가 현재 비활성화되어 있습니다.', code: 'POINT_DISABLED' }, 400);
+    if (usePoints < pointCfg.min) {
+      return json({ error: `최소 ${pointCfg.min.toLocaleString()}P 이상부터 포인트를 사용할 수 있습니다.`, code: 'POINT_MIN' }, 400);
+    }
+    if (usePoints > total) {
+      return json({ error: `사용 포인트는 주문 금액(${total.toLocaleString()}원)을 넘을 수 없습니다.`, code: 'POINT_OVER_TOTAL' }, 400);
+    }
+    if (usePoints > maxByRatio) {
+      return json({ error: `최대 할인 비율 ${pointCfg.max_ratio}% 기준으로 이 주문에는 ${maxByRatio.toLocaleString()}P까지 사용할 수 있습니다.`, code: 'POINT_RATIO_LIMIT' }, 400);
+    }
+    if (methodKey !== 'point' && usePoints === total) {
+      return json({ error: '전액 포인트 결제는 결제수단에서 ⭐ OMP 포인트를 선택해 주세요.', code: 'POINT_FULL_REQUIRES_METHOD' }, 400);
+    }
+    if (usePoints > balance) {
+      return json({ error: `포인트가 부족합니다. (보유 ${balance.toLocaleString()}P / 사용 요청 ${usePoints.toLocaleString()}P)`, code: 'POINT_INSUFFICIENT' }, 400);
+    }
+  }
+  const payAmount = methodKey === 'point' ? 0 : total - usePoints;
+
+  // v5.3: 현금영수증 (무통장 입금·가상계좌) — 미신청/개인 소득공제/사업자 지출증빙
+  const crRaw = String(b.cash_receipt || '').trim().toLowerCase();
+  const cashReceiptType = ['personal', 'business'].includes(crRaw) ? crRaw : '';
+  let cashReceiptNo = '';
+  if (cashReceiptType) {
+    if (methodKey !== 'bank' && methodKey !== 'vbank') {
+      return json({ error: '현금영수증은 무통장 입금·가상계좌 결제에서만 신청할 수 있습니다.' }, 400);
+    }
+    cashReceiptNo = String(b.cash_receipt_no || '').trim().slice(0, 20);
+    if (cashReceiptNo && !/^[0-9-]{8,14}$/.test(cashReceiptNo)) {
+      return json({ error: '현금영수증 번호는 휴대폰번호 또는 사업자번호(숫자·하이픈 8~14자)로 입력하세요.' }, 400);
+    }
+  }
+
+  const isPaidNow = methodKey === 'point' && payAmount === 0;
+  const orderStatus = isPaidNow ? 'paid' : 'pending';
+  const bankText = methodKey === 'bank'
+    ? bank.text
+    : (methodKey === 'point'
+      ? `OMP 포인트 전액 결제 (${usePoints.toLocaleString()}P)`
+      : (methodKey === 'vbank'
+        ? '가상계좌 발급 대기 (PG 연동)'
+        : `${methodMeta.label} 결제 대기 (${pg.providers[pgProvider]?.label || pgProvider})`));
+
   const dayKey = kstDateKey().replace(/-/g, '');
   let orderNo = '';
   for (let i = 0; i < 5; i++) {
@@ -4571,21 +4803,65 @@ async function handleOrderCreate(request, env) {
     const dupe = await env.DB.prepare('SELECT 1 FROM market_orders WHERE order_no = ?').bind(orderNo).first();
     if (!dupe) break;
   }
-  const res = await env.DB.prepare(
-    "INSERT INTO market_orders (order_no, mb_id, mo_name, mo_contact, mo_memo, mo_total, mo_status, mo_bank_info) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)"
-  ).bind(orderNo, auth.user.mb_id, mo_name, mo_contact, mo_memo, total, bank.text).run();
-  const moId = res.meta.last_row_id;
-  const stmts = items.map((it) => env.DB.prepare(
-    'INSERT INTO market_order_items (mo_id, ap_id, ap_title, ap_price, quantity, ap_file_url) VALUES (?, ?, ?, ?, ?, ?)'
-  ).bind(moId, it.ap_id, it.ap_title, Number(it.ap_price || 0), Number(it.quantity || 1), it.ap_file_url || ''));
-  stmts.push(env.DB.prepare('DELETE FROM cart_items WHERE mb_id = ?').bind(auth.user.mb_id));
-  await env.DB.batch(stmts);
-  await logAudit(env, auth.user.mb_id, 'order', `주문 생성 ${orderNo} · ${total}원`.slice(0, 200));
+
+  // 포인트는 조건부 차감(잔액 >= 사용량)으로 동시 주문에도 안전하게 — 실패 시 400 (아무 것도 변경 없음)
+  if (usePoints > 0) {
+    const dres = await env.DB.prepare('UPDATE members SET mb_point = mb_point - ? WHERE mb_id = ? AND mb_point >= ?')
+      .bind(usePoints, auth.user.mb_id, usePoints).run();
+    if (!dres?.meta?.changes) {
+      return json({ error: `포인트가 부족합니다. (보유 ${balance.toLocaleString()}P / 사용 요청 ${usePoints.toLocaleString()}P)`, code: 'POINT_INSUFFICIENT' }, 400);
+    }
+  }
+
+  let moId = 0;
+  try {
+    const orderSql = isPaidNow
+      ? `INSERT INTO market_orders (order_no, mb_id, mo_name, mo_contact, mo_memo, mo_total, mo_status, mo_bank_info, paid_at, paid_by, payment_method, mo_points, mo_pay_amount, cash_receipt_type, cash_receipt_no)
+         VALUES (?, ?, ?, ?, ?, ?, 'paid', ?, datetime('now'), 'system:point', ?, ?, ?, ?, ?)`
+      : `INSERT INTO market_orders (order_no, mb_id, mo_name, mo_contact, mo_memo, mo_total, mo_status, mo_bank_info, paid_at, paid_by, payment_method, mo_points, mo_pay_amount, cash_receipt_type, cash_receipt_no)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)`;
+    const orderParams = isPaidNow
+      ? [orderNo, auth.user.mb_id, mo_name, mo_contact, mo_memo, total, bankText, methodKey, usePoints, payAmount, cashReceiptType, cashReceiptNo]
+      : [orderNo, auth.user.mb_id, mo_name, mo_contact, mo_memo, total, orderStatus, bankText, methodKey, usePoints, payAmount, cashReceiptType, cashReceiptNo];
+    const res = await env.DB.prepare(orderSql).bind(...orderParams).run();
+    moId = res.meta.last_row_id;
+    const stmts = items.map((it) => env.DB.prepare(
+      'INSERT INTO market_order_items (mo_id, ap_id, ap_title, ap_price, quantity, ap_file_url) VALUES (?, ?, ?, ?, ?, ?)'
+    ).bind(moId, it.ap_id, it.ap_title, Number(it.ap_price || 0), Number(it.quantity || 1), it.ap_file_url || ''));
+    if (usePoints > 0) {
+      stmts.push(env.DB.prepare(
+        "INSERT INTO point_logs (mb_id, po_point, po_content, ref_type, ref_id) VALUES (?, ?, ?, 'order_use', ?)"
+      ).bind(auth.user.mb_id, -usePoints, `주문 결제 포인트 사용 (${orderNo})`, orderNo));
+    }
+    stmts.push(env.DB.prepare('DELETE FROM cart_items WHERE mb_id = ?').bind(auth.user.mb_id));
+    await env.DB.batch(stmts);
+  } catch (err) {
+    console.error('order create failed:', err);
+    try {
+      if (moId) {
+        await env.DB.prepare('DELETE FROM market_order_items WHERE mo_id = ?').bind(moId).run();
+        await env.DB.prepare('DELETE FROM market_orders WHERE mo_id = ?').bind(moId).run();
+      }
+      if (usePoints > 0) {
+        await env.DB.prepare('UPDATE members SET mb_point = mb_point + ? WHERE mb_id = ?').bind(usePoints, auth.user.mb_id).run();
+      }
+    } catch (e2) { console.error('order rollback failed:', e2); }
+    return json({ error: '주문 저장 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.' }, 500);
+  }
+
+  await logAudit(env, auth.user.mb_id, 'order', `주문 생성 ${orderNo} · ${methodMeta.label} · ${total}원 · 포인트 ${usePoints}P · 실결제 ${payAmount}원${isPaidNow ? ' (즉시 결제 완료)' : ''}`.slice(0, 200));
   return json({
     ok: true,
-    order: { mo_id: moId, order_no: orderNo, mo_total: total, mo_status: 'pending', mo_bank_info: bank.text, mo_name, mo_contact, mo_memo },
+    order: {
+      mo_id: moId, order_no: orderNo, mo_total: total, mo_points: usePoints, mo_pay_amount: payAmount,
+      mo_status: orderStatus, payment_method: methodKey, payment_label: methodMeta.label,
+      mo_bank_info: bankText, cash_receipt_type: cashReceiptType, cash_receipt_no: cashReceiptNo,
+      mo_name, mo_contact, mo_memo,
+    },
     bank,
     item_count: items.length,
+    paid_now: isPaidNow,
+    pg: methodMeta.requires_pg ? { provider: pgProvider } : null,
   }, 201);
 }
 
@@ -4593,7 +4869,10 @@ async function handleMyPurchases(request, env) {
   const auth = await getCurrentUser(request, env);
   if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
   const { results: orders } = await env.DB.prepare(
-    'SELECT mo_id, order_no, mo_name, mo_contact, mo_memo, mo_total, mo_status, mo_bank_info, paid_at, created_at FROM market_orders WHERE mb_id = ? ORDER BY mo_id DESC LIMIT 100'
+    `SELECT mo_id, order_no, mo_name, mo_contact, mo_memo, mo_total, mo_status, mo_bank_info, paid_at, created_at,
+            payment_method, mo_points, cash_receipt_type, cash_receipt_no,
+            CASE WHEN mo_points = 0 AND mo_pay_amount = 0 THEN mo_total ELSE mo_pay_amount END AS mo_pay_amount
+     FROM market_orders WHERE mb_id = ? ORDER BY mo_id DESC LIMIT 100`
   ).bind(auth.user.mb_id).all();
   const list = orders || [];
   const ids = list.map((o) => o.mo_id);
@@ -4605,6 +4884,11 @@ async function handleMyPurchases(request, env) {
   }
   const out = list.map((o) => ({
     ...o,
+    payment_method: o.payment_method || 'bank',
+    payment_label: PAYMENT_METHOD_LABELS[o.payment_method || 'bank'] || '무통장 입금',
+    mo_points: Number(o.mo_points || 0),
+    mo_pay_amount: Number(o.mo_pay_amount || 0),
+    cash_receipt_label: CASH_RECEIPT_LABELS[o.cash_receipt_type || ''] || '미신청',
     items: items.filter((i) => i.mo_id === o.mo_id).map((i) => ({
       ap_id: i.ap_id,
       ap_title: i.ap_title,
@@ -4620,7 +4904,9 @@ async function handleMyPurchases(request, env) {
 
 async function handlePromoteSlots(env) {
   const s = await loadSettingsMap(env);
-  return json({ slots: parsePromoteSlots(s.promote_slots) });
+  // v5.3: /promote 신청서에서도 결제수단 7종 선택·안내 (포인트 잔액은 로그인 시 /api/cart 에서)
+  const payments = buildPaymentsView(env, s, null);
+  return json({ slots: parsePromoteSlots(s.promote_slots), payments });
 }
 
 async function handlePromoteCreate(request, env) {
@@ -4645,20 +4931,36 @@ async function handlePromoteCreate(request, env) {
   if (!pr_contact) return json({ error: '연락처를 입력하세요.' }, 400);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(pr_start_date)) return json({ error: '희망 시작일을 선택하세요.' }, 400);
   if (pr_start_date < kstDateKey()) return json({ error: '희망 시작일은 오늘 이후 날짜로 선택하세요.' }, 400);
+  // v5.3: 신청 시 선택한 결제수단 (미전달 시 기존과 동일하게 빈값 허용)
+  const pmRaw = String(b.payment_method || '').trim().toLowerCase();
+  let pr_payment_method = '';
+  if (pmRaw) {
+    const pm = PAYMENT_METHODS.find((m) => m.key === pmRaw);
+    if (!pm) return json({ error: '지원하지 않는 결제수단입니다.' }, 400);
+    const enabledMap = parsePaymentMethods(s.payment_methods);
+    if (!enabledMap[pm.key]) return json({ error: `현재 사용할 수 없는 결제수단입니다: ${pm.label}` }, 400);
+    if (pm.requires_pg) {
+      const pg = paymentGatewayStatus(env);
+      if (!pm.pg.some((p) => pg.providers[p].configured)) {
+        return json({ error: PG_NOT_CONFIGURED_MSG, code: 'PG_NOT_CONFIGURED', fallback: ['bank', 'point'].filter((k) => enabledMap[k]) }, 400);
+      }
+    }
+    pr_payment_method = pm.key;
+  }
   const banned = await findBannedWord(env, `${pr_title} ${pr_copy}`);
   if (banned) return json({ error: `금칙어가 포함되어 있습니다: ${banned}` }, 400);
   const res = await env.DB.prepare(
-    "INSERT INTO promote_requests (mb_id, pr_slot, pr_title, pr_url, pr_copy, pr_contact, pr_start_date, pr_price, pr_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')"
-  ).bind(auth.user.mb_id, slot.id, pr_title, pr_url, pr_copy, pr_contact, pr_start_date, slot.price).run();
-  await logAudit(env, auth.user.mb_id, 'promote', `홍보 신청 #${res.meta.last_row_id} · ${slot.name}`.slice(0, 200));
-  return json({ ok: true, pr_id: res.meta.last_row_id, slot: slot.id, pr_price: slot.price }, 201);
+    "INSERT INTO promote_requests (mb_id, pr_slot, pr_title, pr_url, pr_copy, pr_contact, pr_start_date, pr_price, pr_status, pr_payment_method) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)"
+  ).bind(auth.user.mb_id, slot.id, pr_title, pr_url, pr_copy, pr_contact, pr_start_date, slot.price, pr_payment_method).run();
+  await logAudit(env, auth.user.mb_id, 'promote', `홍보 신청 #${res.meta.last_row_id} · ${slot.name}${pr_payment_method ? ` · ${PAYMENT_METHOD_LABELS[pr_payment_method]}` : ''}`.slice(0, 200));
+  return json({ ok: true, pr_id: res.meta.last_row_id, slot: slot.id, pr_price: slot.price, pr_payment_method }, 201);
 }
 
 async function handlePromoteMine(request, env) {
   const auth = await getCurrentUser(request, env);
   if (!auth) return json({ error: '로그인이 필요합니다.' }, 401);
   const { results } = await env.DB.prepare(
-    'SELECT pr_id, pr_slot, pr_title, pr_url, pr_copy, pr_contact, pr_start_date, pr_price, pr_status, admin_memo, handled_at, created_at FROM promote_requests WHERE mb_id = ? ORDER BY pr_id DESC LIMIT 50'
+    'SELECT pr_id, pr_slot, pr_title, pr_url, pr_copy, pr_contact, pr_start_date, pr_price, pr_status, admin_memo, handled_at, pr_payment_method, created_at FROM promote_requests WHERE mb_id = ? ORDER BY pr_id DESC LIMIT 50'
   ).bind(auth.user.mb_id).all();
   return json({ requests: results || [] });
 }
@@ -4764,7 +5066,8 @@ async function handleAdminListOrders(request, env, url) {
   if (['pending', 'paid', 'cancelled'].includes(status)) { conds.push('o.mo_status = ?'); params.push(status); }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const { results: orders } = await env.DB.prepare(
-    `SELECT o.*, m.mb_nick, m.mb_icon FROM market_orders o LEFT JOIN members m ON m.mb_id = o.mb_id ${where} ORDER BY o.mo_id DESC LIMIT 200`
+    `SELECT o.*, CASE WHEN o.mo_points = 0 AND o.mo_pay_amount = 0 THEN o.mo_total ELSE o.mo_pay_amount END AS mo_pay_amount,
+            m.mb_nick, m.mb_icon FROM market_orders o LEFT JOIN members m ON m.mb_id = o.mb_id ${where} ORDER BY o.mo_id DESC LIMIT 200`
   ).bind(...params).all();
   const list = orders || [];
   const ids = list.map((o) => o.mo_id);
@@ -4774,9 +5077,35 @@ async function handleAdminListOrders(request, env, url) {
     const r = await env.DB.prepare(`SELECT * FROM market_order_items WHERE mo_id IN (${ph}) ORDER BY moi_id ASC`).bind(...ids).all();
     items = r.results || [];
   }
-  for (const o of list) o.items = items.filter((i) => i.mo_id === o.mo_id);
+  for (const o of list) {
+    o.items = items.filter((i) => i.mo_id === o.mo_id);
+    o.payment_method = o.payment_method || 'bank';
+    o.payment_label = PAYMENT_METHOD_LABELS[o.payment_method] || '무통장 입금';
+    o.cash_receipt_label = CASH_RECEIPT_LABELS[o.cash_receipt_type || ''] || '미신청';
+  }
   const s = await loadSettingsMap(env);
-  return json({ orders: list, bank: bankInfoFromSettings(s), toss_configured: Boolean(String(env.TOSS_CLIENT_KEY || '').trim()) });
+  const pg = paymentGatewayStatus(env);
+  const methods = paymentMethodAvailability(env, s);
+  const pointCfg = parsePointSettings(s);
+  const enabledMap = parsePaymentMethods(s.payment_methods);
+  return json({
+    orders: list,
+    bank: bankInfoFromSettings(s),
+    toss_configured: pg.toss_configured,
+    portone_configured: pg.portone_configured,
+    // v5.3: 관리자 결제 설정 (ON/OFF 토글 · PG 연동 상태 배지 · 포인트 설정) — 시크릿 값은 불리언으로만
+    payment_settings: {
+      methods: methods.map((m) => ({
+        key: m.key, icon: m.icon, label: m.label, desc: m.desc, color: m.color, color_text: m.color_text,
+        requires_pg: m.requires_pg, pg: m.pg_providers, enabled: m.enabled, pg_ready: m.pg_ready, pg_provider: m.pg_provider,
+      })),
+      point: { enabled: Boolean(enabledMap.point), min: pointCfg.min, max_ratio: pointCfg.max_ratio },
+      pg: {
+        toss: { key: 'toss', label: pg.providers.toss.label, configured: pg.providers.toss.configured, env_keys: pg.providers.toss.env_keys },
+        portone: { key: 'portone', label: pg.providers.portone.label, configured: pg.providers.portone.configured, env_keys: pg.providers.portone.env_keys },
+      },
+    },
+  });
 }
 
 async function handleAdminUpdateOrder(request, env, moId) {
@@ -4792,8 +5121,14 @@ async function handleAdminUpdateOrder(request, env, moId) {
   } else {
     await env.DB.prepare("UPDATE market_orders SET mo_status = ?, paid_at = NULL, paid_by = NULL WHERE mo_id = ?").bind(status, moId).run();
   }
-  await logAudit(env, adminAuth.user.mb_id, 'order', `주문 ${o.order_no} 상태 변경 → ${status}${status === 'paid' ? ' (입금 확인 완료 · 다운로드 오픈)' : ''}`.slice(0, 200));
-  return json({ ok: true, mo_id: moId, mo_status: status, order_no: o.order_no });
+  // v5.3: 주문 취소 시 사용 포인트 자동 환급 (order_refund 유니크 인덱스로 1회만 — 중복 환급 불가)
+  let refunded = 0;
+  if (status === 'cancelled' && o.mo_status !== 'cancelled' && Number(o.mo_points || 0) > 0) {
+    const okRefund = await addPointsOnce(env, o.mb_id, Number(o.mo_points), `주문 취소 포인트 환급 (${o.order_no})`, 'order_refund', o.order_no);
+    if (okRefund) refunded = Number(o.mo_points);
+  }
+  await logAudit(env, adminAuth.user.mb_id, 'order', `주문 ${o.order_no} 상태 변경 → ${status}${status === 'paid' ? ' (입금 확인 완료 · 다운로드 오픈)' : ''}${refunded ? ` · 포인트 ${refunded}P 환급` : ''}`.slice(0, 200));
+  return json({ ok: true, mo_id: moId, mo_status: status, order_no: o.order_no, refunded_points: refunded });
 }
 
 // ---------- 관리자: 홍보 신청 관리 ------------------------------------------
