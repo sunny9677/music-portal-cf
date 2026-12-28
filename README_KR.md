@@ -2,6 +2,27 @@
 
 Cloudflare **Workers + D1 무료 플랜** 기준. 제미나이 v3.1(2단 포털 홈 디자인·동라디오·게시판 스킨·승인제)을 기반으로 그누보드7 스타일의 모듈(회원·게시판·관리자·댓글·좋아요·쪽지)을 완성한 버전입니다.
 
+## v5.0 공유 11종 · 소셜 로그인 4종 · 회원가입 봇 방지
+1. **공유 버튼 11종** — 곡 상세·게시판 글 상세(`/song/:id`) 하단에 oob.kr 과 같은 11종: **카카오톡 · 네이버밴드 · 네이버 · 페이스북 · X(트위터) · 텀블러 · 핀터레스트 · 스레드 · 텔레그램 · 라인 · 링크 복사**. 각 버튼은 플랫폼 실제 아이콘 인라인 SVG(외부 이미지 0) + 실제 공유 주소(팝업 창). 카카오톡은 `KAKAO_JS_KEY`(JS SDK 키) 설정 시 JS SDK 공유, 미설정 시 모바일 공유 시트/링크 복사 폴백 + 안내 토스트. `링크 복사` 클릭 → "주소가 복사되었습니다." 토스트.
+2. **소셜 로그인 / 회원가입 4종** — `/login`(로그인·회원가입 패널 양쪽 하단)과 `/register` 에 **카카오 · 네이버 · 구글 · 페이스북** 공식 컬러 아이콘 버튼. OAuth 백엔드: `GET /api/auth/oauth/:provider/start`, `GET /api/auth/oauth/:provider/callback`(state 쿠키 CSRF 방지, 토큰 교환 → 프로필 → 기존 이메일 계정 자동 연결 또는 자동 회원가입 → 세션 쿠키 → 출석 +10P). 환경변수 키가 없는 provider는 클릭 시 "관리자 소셜 로그인 키 연동 전 — 곧 열려요" 안내(에러·500 없음).
+3. **회원가입 봇 방지(무료)** — ① 허니팟 숨김 필드(`hp_field`, 채우면 즉시 거절) ② 제출 속도 제한(폼 렌더 후 2초 미만·2시간 초과 거절 + IP당 시간당 가입 3명/시도 15회 제한, `signup_attempts`) ③ Cloudflare Turnstile(`TURNSTILE_SITE_KEY`/`TURNSTILE_SECRET_KEY` 설정 시 자동 활성, 미설정 시에도 ①·②로 기본 방어). 차단 사유는 `audit_logs`(`signup_blocked`)에 기록.
+4. **무손실 스키마** — `migrate_v50.sql`(member_oauth · signup_attempts, 기존 테이블 무변경). Worker 첫 API 요청 시 `ensureSchema()` 가 자동·멱등 적용.
+5. **실제 로그인 설정 방법 (Redirect URI)** — 아래 「소셜 로그인 환경변수 · Redirect URI 설정 가이드」 참고.
+
+### 소셜 로그인 환경변수 · Redirect URI 설정 가이드 (4개 플랫폼)
+공통 Redirect URI 형식: `https://omp.kr/api/auth/oauth/{provider}/callback` (로컬/프리뷰는 그 도메인의 `origin` 사용)
+
+| 플랫폼 | 환경변수 (Cloudflare Workers → Settings → Variables and Secrets) | 콘솔 설정 |
+|---|---|---|
+| 카카오 | `KAKAO_CLIENT_ID`(REST API 키), `KAKAO_CLIENT_SECRET`(선택 — 보안→Client Secret 사용 시), `KAKAO_JS_KEY`(JavaScript 키 32자 hex — 카카오톡 공유 SDK) | developers.kakao.com → 내 애플리케이션 → 앱 설정 → 카카오 로그인 활성화 → Redirect URI `https://omp.kr/api/auth/oauth/kakao/callback` 등록, 동의항목 닉네임(필수)·카카오계정 이메일(선택: 없으면 `kakao_<id>@social.omp.kr` 로 가입) |
+| 네이버 | `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` | developers.naver.com → Application → 애플리케이션 등록 → 사용 API 「네이버 로그인」(회원이름·이메일·별명) → 서비스 URL `https://omp.kr`, Callback URL `https://omp.kr/api/auth/oauth/naver/callback` |
+| 구글 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | console.cloud.google.com → API 및 서비스 → OAuth 동의 화면 → 사용자 인증 정보 → OAuth 클라이언트 ID(웹 애플리케이션) → 승인된 리디렉션 URI `https://omp.kr/api/auth/oauth/google/callback` (scope: `openid email profile`) |
+| 페이스북 | `FACEBOOK_CLIENT_ID`(앱 ID), `FACEBOOK_CLIENT_SECRET`(앱 시크릿) | developers.facebook.com → 내 앱 → Facebook 로그인 → 설정 → 유효한 OAuth 리디렉션 URI `https://omp.kr/api/auth/oauth/facebook/callback` (scope: `email,public_profile`) |
+
+- **Turnstile**: Cloudflare Dashboard → Turnstile → 사이트 추가 → 환경변수 `TURNSTILE_SITE_KEY`(사이트 키) · `TURNSTILE_SECRET_KEY`(비밀 키). 두 키가 모두 있을 때 로그인/회원가입 화면에 위젯이 뜨고 서버가 `siteverify` 로 검증합니다.
+- 위 키는 언제든 환경변수만 추가하면 즉시 적용됩니다(재배포 후). 키가 없으면 소셜 버튼은 "관리자 소셜 로그인 키 연동 전 — 곧 열려요" 안내만 띄우고, 회원가입은 허니팟+속도제한으로 계속 방어됩니다.
+- `GET /api/settings` 의 `auth` 필드: `oauth: {kakao, naver, google, facebook}` 사용 가능 여부, `turnstile_site_key`, `kakao_js_key`(공개 키).
+
 ## v4.9 회원관리 풀세트 업그레이드
 1. **아이디 찾기 · 비밀번호 재설정** — `/login` 아래 `아이디 찾기`/`비밀번호 찾기`, `/reset-password?token=` 페이지. API: `POST /api/auth/find-id`(마스킹된 아이디만), `POST /api/auth/request-reset`(30분 1회용 토큰, `RESEND_API_KEY` 설정 시 Resend 발송 / 미설정 시 안내 문구만, 원문 토큰 미노출), `POST /api/auth/reset-password`(새 비밀번호 + 잠금 카운터 초기화 + 기존 세션 제거).
 2. **회원 팝업 메뉴** — 닉네임/아이콘을 누르면 흰색 둥근 카드 메뉴(게시글보기 · 1:1 채팅 · 쪽지보내기 · 프로필 신고하기 · 차단하기). `GET /api/members/:id/posts`, `POST /api/members/:id/report`, `POST /api/members/:id/block`, `GET /api/me/blocks`. 차단한 회원의 글·댓글은 목록/상세에서 숨김·접힘 처리. 프로필 페이지 `/member/:mb_id/posts`.
