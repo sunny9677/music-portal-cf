@@ -3395,7 +3395,48 @@ function marketTabsHtml(active) {
   return `<nav class="market-tabs" aria-label="OMP 마켓 메뉴">${tabs.map(([id, href, label]) => `<a class="market-tab ${active === id ? 'active' : ''}" href="${href}" data-link="${href}">${label}</a>`).join('')}</nav>`;
 }
 function promoStatusLabel(s) { return s === 'approved' ? '승인됨' : (s === 'rejected' ? '반려' : '대기'); }
-function orderStatusLabel(s) { return s === 'paid' ? '입금 확인 완료' : (s === 'cancelled' ? '취소' : '입금 대기'); }
+function orderStatusLabel(s, method) { if (s === 'paid') return method === 'point' ? '결제 완료' : '입금 확인 완료'; if (s === 'cancelled') return '취소'; return method === 'bank' ? '입금 대기' : '결제 대기'; }
+
+// ---------- v5.3: 결제수단 7종 · 포인트 결제 UI 헬퍼 ----------
+const PAY_METHOD_META = {
+  card: { icon: '💳', label: '신용·체크카드', color: '#3182f6', text: '#ffffff' },
+  kakaopay: { icon: '🟡', label: '카카오페이', color: '#fee500', text: '#191600' },
+  naverpay: { icon: '🟢', label: '네이버페이', color: '#03c75a', text: '#ffffff' },
+  tosspay: { icon: '🔵', label: '토스페이', color: '#3182f6', text: '#ffffff' },
+  bank: { icon: '🏦', label: '무통장 입금', color: '#64748b', text: '#ffffff' },
+  vbank: { icon: '🏧', label: '실시간 계좌이체 · 가상계좌', color: '#0ea5e9', text: '#ffffff' },
+  point: { icon: '⭐', label: 'OMP 포인트', color: '#f5c518', text: '#23154e' },
+};
+const CASH_RECEIPT_OPTS = [
+  ['', '미신청'],
+  ['personal', '개인 소득공제 (휴대폰번호)'],
+  ['business', '사업자 지출증빙 (사업자번호)'],
+];
+function payMethodLabel(k) {
+  const m = PAY_METHOD_META[k] || PAY_METHOD_META.bank;
+  return `${m.icon} ${m.label}`;
+}
+function cashReceiptLabel(k) {
+  const hit = CASH_RECEIPT_OPTS.find((o) => o[0] === (k || ''));
+  return hit ? hit[1].replace(/\s*\(.+\)$/, '') : '미신청';
+}
+function payMethodBadgeHtml(k) {
+  const m = PAY_METHOD_META[k] || PAY_METHOD_META.bank;
+  return `<span class="pay-badge" style="--pm-color:${m.color};--pm-text:${m.text}">${m.icon} ${esc(m.label)}</span>`;
+}
+function payCardsHtml(methods, selectedKey, radioName) {
+  return (methods || []).map((m) => {
+    const meta = PAY_METHOD_META[m.key] || {};
+    const color = m.color || meta.color || '#64748b';
+    const text = m.color_text || meta.text || '#ffffff';
+    const pgPending = m.requires_pg && !m.pg_ready;
+    return `<label class="pay-card ${m.key === selectedKey ? 'selected' : ''} ${pgPending ? 'pay-card-pg-pending' : ''}" data-pay-card="${esc(m.key)}" style="--pm-color:${esc(color)};--pm-text:${esc(text)}">
+      <input type="radio" name="${esc(radioName || 'paymentMethod')}" value="${esc(m.key)}" data-pay-radio="${esc(m.key)}" ${m.key === selectedKey ? 'checked' : ''}/>
+      <span class="pay-card-icon" aria-hidden="true">${esc(m.icon || meta.icon || '💳')}</span>
+      <span class="pay-card-body"><strong>${esc(m.label || meta.label || m.key)}</strong><small>${esc(m.desc || '')}</small>${pgPending ? '<em class="pay-card-flag">PG 연동 전</em>' : ''}</span>
+    </label>`;
+  }).join('');
+}
 
 // 5MB 이하 이미지 → 캔버스로 최대 1280px JPEG 자동 압축 (DataURL 저장 · D1 행 크기 보호)
 async function compressImageFile(file, maxDim = 1280, quality = 0.82) {
@@ -3850,9 +3891,17 @@ async function renderCart() {
   const d = await api('/api/cart');
   const items = d.items || [];
   const bank = d.bank || { configured: false, text: '관리자 계좌 설정 예정' };
-  const payMode = d.toss_configured
-    ? '온라인 결제(Toss) 연동 준비 중입니다. 현재는 무통장 입금으로 안전하게 접수합니다.'
-    : '무통장 입금으로 안전하게 접수합니다. 주문 후 아래 입금 계좌로 입금하시면 관리자가 확인 후 다운로드 링크를 열어 드립니다.';
+  const total = Number(d.total || 0);
+  const payments = d.payments || { methods: [], point: { enabled: false, balance: 0, min: 0, max_ratio: 100 } };
+  const methods = (payments.methods || []).filter((m) => m.enabled);
+  const pointCfg = Object.assign({ enabled: false, balance: 0, min: 0, max_ratio: 100 }, payments.point || {});
+  const balance = Number(pointCfg.balance || 0);
+  const maxRatioPts = Math.floor(total * Number(pointCfg.max_ratio || 100) / 100);
+  const maxNonPoint = Math.max(0, Math.min(balance, maxRatioPts, Math.max(0, total - 1)));
+  const hasMethod = (k) => methods.some((m) => m.key === k);
+  let selected = hasMethod('bank') ? 'bank' : ((methods.find((m) => m.available && !m.requires_pg) || methods.find((m) => m.available) || methods[0] || {}).key || '');
+  let usePoints = 0;
+
   const rows = items.map((it) => {
     const thumb = it.has_cover
       ? `<img class="cart-thumb" src="/api/audio/items/${it.ap_id}/image" alt="${esc(it.ap_title)}"/>`
@@ -3865,26 +3914,140 @@ async function renderCart() {
       <td data-label="삭제"><button type="button" class="btn btn-danger" data-cart-del="${it.ci_id}">삭제</button></td>
     </tr>`;
   }).join('');
+
   root().innerHTML = `<div class="panel market-page">
     ${marketTabsHtml('audio')}
-    <div class="shop-head"><div><h1 class="shop-title">🛒 장바구니</h1><p class="shop-sub">담은 자작곡·BGM을 확인하고 주문서를 작성하세요.</p></div><div class="mkt-head-btns"><a class="btn" href="/audio-market" data-link="/audio-market">← 자작곡 마켓</a><a class="btn" href="/my-purchases" data-link="/my-purchases">📥 내 다운로드함</a></div></div>
+    <div class="shop-head"><div><h1 class="shop-title">🛒 장바구니</h1><p class="shop-sub">담은 자작곡·BGM을 확인하고 결제수단을 선택해 주문하세요.</p></div><div class="mkt-head-btns"><a class="btn" href="/audio-market" data-link="/audio-market">← 자작곡 마켓</a><a class="btn" href="/my-purchases" data-link="/my-purchases">📥 내 다운로드함</a></div></div>
     ${items.length ? `<div class="table-scroll"><table class="data-table cart-table"><thead><tr><th>상품</th><th>가격</th><th>수량</th><th>소계</th><th>삭제</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <div class="cart-total"><span>총 결제 금액</span><strong>${mmFmt(d.total)}</strong><small class="muted"> (${Number(d.count || 0)}개)</small></div>
+    <div class="cart-total"><span>총 결제 금액</span><strong>${mmFmt(total)}</strong><small class="muted"> (${Number(d.count || 0)}개)</small></div>
+    <section class="story-box pay-box">
+      <h3>💳 결제수단 선택</h3>
+      <p class="shop-sub" style="margin-bottom:10px;">공식 컬러 카드에서 원하는 결제수단을 선택하세요. <strong>무통장 입금</strong>과 <strong>OMP 포인트</strong>는 지금 바로 사용할 수 있습니다.</p>
+      <div id="payMethods" class="pay-methods" role="radiogroup" aria-label="결제수단">${methods.length ? payCardsHtml(methods, selected, 'paymentMethod') : '<p class="muted">현재 사용할 수 있는 결제수단이 없습니다. 관리자에게 문의해 주세요.</p>'}</div>
+      <div id="payPgNote" class="pay-note" hidden></div>
+      <div id="payPointBox" class="pay-point-box" hidden>
+        <div class="pay-point-head"><strong>⭐ OMP 포인트</strong><span class="pay-balance">보유 <strong id="payBalance">${balance.toLocaleString()} P</strong></span></div>
+        <div class="pay-point-row">
+          <label>사용할 포인트 (P) <input id="oUsePoints" type="number" min="0" step="1" value="0" inputmode="numeric"/></label>
+          <button type="button" class="btn" id="payUseMax">최대 사용</button>
+          <button type="button" class="btn" id="payUseZero">0P</button>
+        </div>
+        <p class="adm-note" id="payPointHint"></p>
+      </div>
+      <div id="payBankAccount" class="pay-bank-box" hidden>
+        <div class="cart-bank ${bank.configured ? '' : 'cart-bank-pending'}">${bank.configured ? `입금 계좌: <strong>${esc(bank.text)}</strong>` : '🏦 <strong>관리자 계좌 설정 예정</strong> — 주문 접수 후 관리자가 입금 계좌를 안내합니다.'}</div>
+      </div>
+      <div id="payCrBox" class="pay-cr-box" hidden>
+        <h4>🧾 현금영수증 (선택)</h4>
+        <div class="two-col">
+          <label>현금영수증 신청 <select id="oCashReceipt">${CASH_RECEIPT_OPTS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>
+          <label>현금영수증 번호 (선택) <input id="oCashReceiptNo" maxlength="20" placeholder="휴대폰번호 또는 사업자번호" inputmode="numeric"/></label>
+        </div>
+      </div>
+      <div class="pay-summary" aria-live="polite">
+        <div><span>상품 합계</span><strong id="payTotal">${mmFmt(total)}</strong></div>
+        <div><span>포인트 사용</span><strong id="payUseShow">0 P</strong></div>
+        <div class="pay-summary-final"><span>실결제 금액</span><strong id="payPayable">${mmFmt(total)}</strong></div>
+      </div>
+    </section>
     <section class="story-box">
-      <h3>💳 결제 방식 — 무통장 입금</h3>
-      <p class="shop-sub" style="margin-bottom:8px;">${esc(payMode)}</p>
-      <div class="cart-bank ${bank.configured ? '' : 'cart-bank-pending'}">${bank.configured ? `입금 계좌: <strong>${esc(bank.text)}</strong>` : '🏦 <strong>관리자 계좌 설정 예정</strong> — 주문 접수 후 관리자가 입금 계좌를 안내합니다.'}</div>
-      <form id="orderForm" class="stack-form" style="max-width:640px; margin-top:12px;">
+      <h3>📝 주문서</h3>
+      <p class="shop-sub" style="margin-bottom:8px;">주문자 정보를 입력하고 주문을 완료하세요.</p>
+      <form id="orderForm" class="stack-form" style="max-width:640px;">
         <div class="two-col">
           <label>주문자 이름 * <input id="oName" required maxlength="40" value="${esc(state.user?.mb_name || state.user?.mb_nick || '')}" placeholder="입금자명과 같게 적어 주세요"/></label>
           <label>연락처 * <input id="oContact" required maxlength="80" value="${esc(state.user?.mb_email || '')}" placeholder="전화번호 또는 이메일"/></label>
         </div>
         <label>요청 메모 (선택) <textarea id="oMemo" rows="2" maxlength="300" placeholder="예: 입금자명이 다를 경우 적어 주세요"></textarea></label>
-        <div class="form-actions"><button type="submit" class="btn btn-accent">주문하기 (${mmFmt(d.total)})</button><a class="btn" href="/audio-market" data-link="/audio-market">계속 둘러보기</a></div>
+        <div class="form-actions"><button type="submit" class="btn btn-accent" id="orderSubmitBtn">주문하기 (${mmFmt(total)})</button><a class="btn" href="/audio-market" data-link="/audio-market">계속 둘러보기</a></div>
       </form>
     </section>` : `<div class="notice-box">장바구니가 비어 있습니다. <a class="btn btn-accent" href="/audio-market" data-link="/audio-market">자작곡/BGM 마켓 가기 →</a></div>`}
   </div>`;
   if (!items.length) return;
+
+  const $p = (sel) => root().querySelector(sel);
+  const cur = () => methods.find((m) => m.key === selected) || null;
+  const pgMissing = () => { const m = cur(); return Boolean(m && m.requires_pg && !m.pg_ready); };
+  const isPointFull = () => selected === 'point';
+  const curUsePoints = () => (isPointFull() ? total : usePoints);
+
+  const updSummary = () => {
+    const used = curUsePoints();
+    const payable = Math.max(0, total - used);
+    const useEl = $p('#payUseShow'), payEl = $p('#payPayable');
+    if (useEl) useEl.textContent = `${Number(used).toLocaleString()} P`;
+    if (payEl) payEl.textContent = mmFmt(payable);
+    const hint = $p('#payPointHint');
+    let pointBlock = '';
+    if (hint && pointCfg.enabled) {
+      let extra = '';
+      if (isPointFull()) {
+        if (balance < total) pointBlock = `포인트가 부족합니다 — 보유 ${balance.toLocaleString()}P / 필요 ${total.toLocaleString()}P (부족 ${(total - balance).toLocaleString()}P)`;
+        else if (maxRatioPts < total) pointBlock = `최대 할인 비율(${pointCfg.max_ratio}%) 설정으로 전액 포인트 결제를 사용할 수 없습니다.`;
+        extra = pointBlock
+          ? `<br/><span class="pay-warn" data-pay-error="point">⚠️ ${esc(pointBlock)}</span>`
+          : `<br/>⭐ 전액 ${total.toLocaleString()}P로 즉시 결제 완료 — 다운로드가 바로 열립니다. (결제 후 잔액 ${(balance - total).toLocaleString()}P)`;
+      } else if (used > 0) {
+        if (used < Number(pointCfg.min || 0)) {
+          pointBlock = `최소 ${Number(pointCfg.min).toLocaleString()}P 이상부터 포인트를 사용할 수 있습니다.`;
+          extra = `<br/><span class="pay-warn" data-pay-error="point">⚠️ ${esc(pointBlock)}</span>`;
+        } else {
+          extra = `<br/>⭐ ${used.toLocaleString()}P 사용 — 실결제 ${mmFmt(payable)} (결제 후 잔액 ${(balance - used).toLocaleString()}P)`;
+        }
+      }
+      hint.innerHTML = `${esc(pointCfg.unit_label || '1P = 1원')} · 최소 ${Number(pointCfg.min || 0).toLocaleString()}P · 최대 할인 ${Number(pointCfg.max_ratio || 100)}% (이 주문 최대 ${Math.min(balance, maxRatioPts, total).toLocaleString()}P 사용 가능)${extra}`;
+    }
+    const btn = $p('#orderSubmitBtn');
+    if (btn) {
+      let blockMsg = '';
+      if (pgMissing()) blockMsg = 'PG 연동 전 결제수단 — 무통장 입금 또는 포인트로 전환해 주세요.';
+      else if (isPointFull() && balance < total) blockMsg = '포인트가 부족합니다.';
+      else if (isPointFull() && maxRatioPts < total) blockMsg = '최대 할인 비율로 전액 포인트 결제 불가.';
+      else if (!isPointFull() && used > 0 && used < Number(pointCfg.min || 0)) blockMsg = `최소 ${Number(pointCfg.min).toLocaleString()}P 이상 사용하거나 0P로 되돌려 주세요.`;
+      btn.disabled = Boolean(blockMsg);
+      btn.textContent = isPointFull() ? `⭐ 포인트 결제하기 (${total.toLocaleString()}P)` : `주문하기 (${mmFmt(payable)})`;
+    }
+  };
+
+  const syncPay = () => {
+    root().querySelectorAll('[data-pay-card]').forEach((c) => c.classList.toggle('selected', c.dataset.payCard === selected));
+    const radio = root().querySelector(`[data-pay-radio="${CSS.escape(selected)}"]`);
+    if (radio) radio.checked = true;
+    const note = $p('#payPgNote');
+    if (pgMissing()) {
+      const m = cur();
+      note.hidden = false; note.classList.remove('hidden');
+      const fb = [];
+      if (hasMethod('bank') && selected !== 'bank') fb.push('<button type="button" class="btn btn-accent" id="payFallbackBank">🏦 무통장 입금으로 전환</button>');
+      if (hasMethod('point') && selected !== 'point') fb.push('<button type="button" class="btn" id="payFallbackPoint">⭐ OMP 포인트로 전환</button>');
+      note.innerHTML = `<strong>⚠️ ${esc(m.label)} — PG 키 연동 전</strong> — 무통장 입금 또는 포인트 결제를 이용해 주세요. ${fb.join(' ')}`;
+      $p('#payFallbackBank')?.addEventListener('click', () => { selected = 'bank'; usePoints = 0; syncPay(); });
+      $p('#payFallbackPoint')?.addEventListener('click', () => { selected = 'point'; syncPay(); });
+    } else {
+      note.hidden = true; note.classList.add('hidden'); note.innerHTML = '';
+    }
+    const pbox = $p('#payPointBox');
+    const showPoint = Boolean(pointCfg.enabled);
+    pbox.hidden = !showPoint; pbox.classList.toggle('hidden', !showPoint);
+    const inp = $p('#oUsePoints');
+    if (showPoint && inp) {
+      if (isPointFull()) { usePoints = total; inp.disabled = true; inp.value = String(total); }
+      else {
+        inp.disabled = false;
+        if (usePoints > maxNonPoint) usePoints = maxNonPoint;
+        if (document.activeElement !== inp) inp.value = String(usePoints);
+      }
+      const maxBtn = $p('#payUseMax'), zeroBtn = $p('#payUseZero');
+      if (maxBtn) maxBtn.disabled = isPointFull();
+      if (zeroBtn) zeroBtn.disabled = isPointFull();
+    }
+    const acct = $p('#payBankAccount');
+    if (acct) { acct.hidden = selected !== 'bank'; acct.classList.toggle('hidden', selected !== 'bank'); }
+    const cr = $p('#payCrBox');
+    if (cr) { const showCr = selected === 'bank' || selected === 'vbank'; cr.hidden = !showCr; cr.classList.toggle('hidden', !showCr); }
+    updSummary();
+  };
+
   const findItem = (ci) => items.find((x) => Number(x.ci_id) === Number(ci));
   root().querySelectorAll('[data-cart-dec]').forEach((b) => b.addEventListener('click', async () => {
     const it = findItem(b.dataset.cartDec); if (!it) return;
@@ -3900,11 +4063,42 @@ async function renderCart() {
     const it = findItem(b.dataset.cartDel); if (!it) return;
     await api(`/api/cart/${it.ci_id}`, { method: 'DELETE' }); toast('장바구니에서 삭제했습니다.'); renderCart();
   }));
+  root().querySelectorAll('[data-pay-radio]').forEach((r) => r.addEventListener('change', () => {
+    if (!r.checked) return;
+    selected = r.value;
+    if (selected !== 'point') usePoints = 0;
+    syncPay();
+  }));
+  $p('#oUsePoints')?.addEventListener('input', (e) => {
+    let v = Math.floor(Number(e.target.value || 0));
+    if (!Number.isFinite(v) || v < 0) v = 0;
+    if (v > maxNonPoint) v = maxNonPoint;
+    usePoints = v;
+    updSummary();
+  });
+  $p('#oUsePoints')?.addEventListener('blur', (e) => { e.target.value = String(usePoints); });
+  $p('#payUseMax')?.addEventListener('click', () => { usePoints = maxNonPoint; const inp = $p('#oUsePoints'); if (inp) inp.value = String(usePoints); updSummary(); });
+  $p('#payUseZero')?.addEventListener('click', () => { usePoints = 0; const inp = $p('#oUsePoints'); if (inp) inp.value = '0'; updSummary(); });
+  syncPay();
+
   $('#orderForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (pgMissing()) { toast('PG 키 연동 전 — 무통장 입금 또는 포인트 결제를 이용해 주세요.'); return; }
+    if (!selected) { toast('결제수단을 선택해 주세요.'); return; }
+    const payload = {
+      mo_name: $('#oName').value.trim(),
+      mo_contact: $('#oContact').value.trim(),
+      mo_memo: $('#oMemo').value.trim(),
+      payment_method: selected,
+      use_points: isPointFull() ? total : usePoints,
+    };
+    if (selected === 'bank' || selected === 'vbank') {
+      payload.cash_receipt = $('#oCashReceipt')?.value || '';
+      payload.cash_receipt_no = $('#oCashReceiptNo')?.value.trim() || '';
+    }
     try {
-      const r = await api('/api/orders', { method: 'POST', body: JSON.stringify({ mo_name: $('#oName').value.trim(), mo_contact: $('#oContact').value.trim(), mo_memo: $('#oMemo').value.trim() }) });
-      toast(`주문이 접수되었습니다 (${r.order.order_no})`);
+      const r = await api('/api/orders', { method: 'POST', body: JSON.stringify(payload) });
+      toast(r.paid_now ? `포인트 결제가 완료되었습니다 (${r.order.order_no})` : `주문이 접수되었습니다 (${r.order.order_no})`);
       navigate(`/my-purchases?new=${r.order.mo_id}`);
     } catch (err) { toast(err.message); }
   });
@@ -3919,24 +4113,30 @@ async function renderMyPurchases(params) {
   const pending = orders.filter((o) => o.mo_status === 'pending');
   const others = orders.filter((o) => o.mo_status !== 'pending');
   const orderCard = (o) => {
+    const pm = o.payment_method || 'bank';
     const statusCls = o.mo_status === 'pending' ? 'pill-warn' : (o.mo_status === 'paid' ? 'pill-ok' : '');
+    const usedPts = Number(o.mo_points || 0);
+    const payAmt = usedPts > 0 ? Number(o.mo_pay_amount || 0) : Number(o.mo_total || 0);
     const rows = (o.items || []).map((i) => `<li class="my-purchase-item">
       <span class="my-purchase-title">${esc(i.ap_title)} <small class="muted">× ${Number(i.quantity)} · ${mmFmt(i.ap_price)}</small></span>
-      ${i.download_url ? `<a class="btn btn-accent" href="${esc(i.download_url)}" target="_blank" rel="noopener noreferrer">⬇ 다운로드</a>` : `<span class="pill pill-warn">입금 확인 후 열림</span>`}
+      ${i.download_url ? `<a class="btn btn-accent" href="${esc(i.download_url)}" target="_blank" rel="noopener noreferrer">⬇ 다운로드</a>` : (o.mo_status === 'cancelled' ? '<span class="pill">취소됨</span>' : `<span class="pill pill-warn">${pm === 'bank' ? '입금 확인 후 열림' : '결제 확인 후 열림'}</span>`)}
     </li>`).join('');
     return `<div class="my-order-card" data-order-id="${o.mo_id}">
-      <div class="my-order-head"><strong>${esc(o.order_no)}</strong><span class="pill ${statusCls}">${orderStatusLabel(o.mo_status)}</span><small class="muted">${esc(String(o.created_at).slice(0, 16))}</small></div>
+      <div class="my-order-head"><strong>${esc(o.order_no)}</strong><span class="pill ${statusCls}">${orderStatusLabel(o.mo_status, pm)}</span>${payMethodBadgeHtml(pm)}<small class="muted">${esc(String(o.created_at).slice(0, 16))}</small></div>
       <ul class="my-purchase-list">${rows}</ul>
-      <div class="my-order-foot">총 <strong>${mmFmt(o.mo_total)}</strong>${o.mo_status === 'pending' ? ` · 입금 계좌: <strong>${esc(o.mo_bank_info || '관리자 계좌 설정 예정')}</strong>` : ''}${o.mo_status === 'paid' && o.paid_at ? ` · 입금 확인 ${esc(String(o.paid_at).slice(0, 16))}` : ''}</div>
+      <div class="my-order-meta">주문 금액 <strong>${mmFmt(o.mo_total)}</strong>${usedPts > 0 ? ` · 사용 포인트 <strong>${usedPts.toLocaleString()} P</strong>` : ''} · 실결제 금액 <strong>${mmFmt(payAmt)}</strong>${o.cash_receipt_type ? ` · 현금영수증 ${esc(cashReceiptLabel(o.cash_receipt_type))}${o.cash_receipt_no ? ` (${esc(o.cash_receipt_no)})` : ''}` : ''}</div>
+      <div class="my-order-foot">총 <strong>${mmFmt(payAmt)}</strong>${o.mo_status === 'pending' ? (pm === 'bank' ? ` · 입금 계좌: <strong>${esc(o.mo_bank_info || '관리자 계좌 설정 예정')}</strong>` : ` · ${esc(payMethodLabel(pm))} 결제 대기 (${esc(o.mo_bank_info || '')})`) : ''}${o.mo_status === 'paid' && o.paid_at ? ` · ${pm === 'point' ? '포인트 결제 완료' : '입금 확인'} ${esc(String(o.paid_at).slice(0, 16))}` : ''}${o.mo_status === 'cancelled' && usedPts > 0 ? ` · 사용 포인트 ${usedPts.toLocaleString()}P 자동 환급` : ''}</div>
     </div>`;
   };
+  const newOrderPayAmt = newOrder ? (Number(newOrder.mo_points || 0) > 0 ? Number(newOrder.mo_pay_amount || 0) : Number(newOrder.mo_total || 0)) : 0;
+  const isPointPaid = newOrder && newOrder.mo_status === 'paid' && (newOrder.payment_method === 'point');
   root().innerHTML = `<div class="panel market-page">
     ${marketTabsHtml('audio')}
-    <div class="shop-head"><div><h1 class="shop-title">📥 내 다운로드함</h1><p class="shop-sub">주문 내역과 입금 확인 후 열리는 다운로드 링크를 확인합니다.</p></div><div class="mkt-head-btns"><a class="btn" href="/cart" data-link="/cart">🛒 장바구니</a><a class="btn" href="/audio-market" data-link="/audio-market">← 자작곡 마켓</a></div></div>
-    ${newOrder ? `<div class="notice-box order-success"><strong>✅ 주문이 접수되었습니다 — ${esc(newOrder.order_no)}</strong><br/>총 ${mmFmt(newOrder.mo_total)} · ${newOrder.mo_status === 'pending' ? `입금 계좌: <strong>${esc(newOrder.mo_bank_info || '관리자 계좌 설정 예정')}</strong><br/>입금 후 관리자가 <strong>입금 확인 완료</strong>를 누르면 이 주문의 다운로드 버튼이 바로 열립니다.` : '입금이 확인되어 다운로드가 열렸습니다.'}</div>` : ''}
-    <h3>⏳ 입금 대기 주문 (${pending.length}건)</h3>
-    ${pending.length ? pending.map(orderCard).join('') : '<p class="muted">입금 대기 중인 주문이 없습니다.</p>'}
-    <h3 style="margin-top:18px;">✅ 입금 확인 · 구매 완료 (${others.length}건)</h3>
+    <div class="shop-head"><div><h1 class="shop-title">📥 내 다운로드함</h1><p class="shop-sub">주문 내역과 결제 확인 후 열리는 다운로드 링크를 확인합니다.</p></div><div class="mkt-head-btns"><a class="btn" href="/cart" data-link="/cart">🛒 장바구니</a><a class="btn" href="/audio-market" data-link="/audio-market">← 자작곡 마켓</a></div></div>
+    ${newOrder ? `<div class="notice-box order-success"><strong>${isPointPaid ? '✅ 포인트 결제가 완료되었습니다' : '✅ 주문이 접수되었습니다'} — ${esc(newOrder.order_no)}</strong><br/>결제수단: <strong>${esc(payMethodLabel(newOrder.payment_method || 'bank'))}</strong> · 주문 ${mmFmt(newOrder.mo_total)}${Number(newOrder.mo_points || 0) > 0 ? ` · 사용 포인트 ${Number(newOrder.mo_points).toLocaleString()}P` : ''} · 실결제 <strong>${mmFmt(newOrderPayAmt)}</strong><br/>${newOrder.mo_status === 'pending' ? ((newOrder.payment_method || 'bank') === 'bank' ? `입금 계좌: <strong>${esc(newOrder.mo_bank_info || '관리자 계좌 설정 예정')}</strong><br/>입금 후 관리자가 <strong>입금 확인 완료</strong>를 누르면 이 주문의 다운로드 버튼이 바로 열립니다.` : `${esc(payMethodLabel(newOrder.payment_method))} 결제 대기 상태입니다. 결제가 확인되면 다운로드 버튼이 열립니다.`) : (isPointPaid ? '⭐ 포인트 전액 결제가 즉시 완료되어 다운로드가 바로 열렸습니다.' : '결제가 확인되어 다운로드가 열렸습니다.')}</div>` : ''}
+    <h3>⏳ 결제 대기 주문 (${pending.length}건)</h3>
+    ${pending.length ? pending.map(orderCard).join('') : '<p class="muted">결제 대기 중인 주문이 없습니다.</p>'}
+    <h3 style="margin-top:18px;">✅ 결제 완료 · 구매 완료 (${others.length}건)</h3>
     ${others.length ? others.map(orderCard).join('') : '<p class="muted">완료된 주문이 없습니다.</p>'}
   </div>`;
 }
@@ -3947,6 +4147,10 @@ async function renderPromote(params) {
   const mineP = state.user ? api('/api/promote/mine').catch(() => ({ requests: [] })) : Promise.resolve({ requests: [] });
   const [d, mine] = await Promise.all([api('/api/promote/slots'), mineP]);
   const slots = d.slots || [];
+  const pp = d.payments || {};
+  const pmMethods = (pp.methods || []).filter((m) => m.enabled && m.key !== 'point');
+  const hasBank = pmMethods.some((m) => m.key === 'bank');
+  let selPm = hasBank ? 'bank' : ((pmMethods.find((m) => m.available && !m.requires_pg) || pmMethods.find((m) => m.available) || pmMethods[0] || {}).key || '');
   const selSlot = params.get('slot') || slots[0]?.id || 'main_banner';
   const today = kstTodayStr();
   root().innerHTML = `<div class="panel market-page">
@@ -3971,11 +4175,17 @@ async function renderPromote(params) {
         <label>곡 / 채널 URL <input id="pUrl" type="url" maxlength="300" placeholder="https://youtu.be/... 또는 채널 링크" ${state.user ? '' : 'disabled'}/></label>
         <label>홍보 문구 * <textarea id="pCopy" required rows="4" maxlength="600" placeholder="배너·공지 띠·매거진 글에 들어갈 홍보 문구를 적어 주세요." ${state.user ? '' : 'disabled'}></textarea></label>
         <label>연락처 * <input id="pContact" required maxlength="80" value="${esc(state.user?.mb_email || '')}" placeholder="전화번호 또는 이메일" ${state.user ? '' : 'disabled'}/></label>
-        <div class="form-actions"><button type="submit" class="btn btn-accent" ${state.user ? '' : 'disabled'}>홍보 슬롯 예약 신청</button></div>
+        <div class="pay-promo-box">
+          <h4>💳 결제수단 선택</h4>
+          <p class="adm-note" style="margin-bottom:8px;">홍보 슬롯 결제에 사용할 결제수단을 선택하세요. <strong>포인트 결제</strong>는 자작곡 마켓 주문서(/cart)에서 사용할 수 있습니다.</p>
+          <div id="promoPayMethods" class="pay-methods pay-methods-compact" role="radiogroup" aria-label="홍보 결제수단">${payCardsHtml(pmMethods, selPm, 'promoPay')}</div>
+          <div id="promoPayNote" class="pay-note" hidden></div>
+        </div>
+        <div class="form-actions"><button type="submit" class="btn btn-accent" id="promoSubmitBtn" ${state.user ? '' : 'disabled'}>홍보 슬롯 예약 신청</button></div>
       </form>
-      <p class="adm-note">※ 신청 접수 후 관리자가 확인·승인하면 상단 공지 띠 · 메인 롤링 배너 · 매거진 추천 글에 자동으로 연결됩니다. 결제·입금 안내는 승인 시 함께 전달됩니다.</p>
+      <p class="adm-note">※ 신청 접수 후 관리자가 확인·승인하면 상단 공지 띠 · 메인 롤링 배너 · 매거진 추천 글에 자동으로 연결됩니다. 결제·입금 안내는 승인 시 선택하신 결제수단으로 함께 전달됩니다.</p>
     </section>
-    ${state.user ? `<section class="story-box"><h3>📋 내 홍보 신청 내역 (${(mine.requests || []).length}건)</h3>${(mine.requests || []).length ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>#</th><th>상품</th><th>제목</th><th>희망 시작일</th><th>금액</th><th>상태</th><th>신청일</th></tr></thead><tbody>${mine.requests.map((r) => `<tr><td>${r.pr_id}</td><td>${esc(PROMO_SLOT_NAME[r.pr_slot] || r.pr_slot)}</td><td>${esc(r.pr_title)}</td><td>${esc(r.pr_start_date)}</td><td>${mmFmt(r.pr_price)}</td><td><span class="pill ${r.pr_status === 'pending' ? 'pill-warn' : (r.pr_status === 'approved' ? 'pill-ok' : '')}">${promoStatusLabel(r.pr_status)}</span>${r.admin_memo ? `<br/><small class="muted">${esc(r.admin_memo)}</small>` : ''}</td><td>${esc(String(r.created_at).slice(0, 10))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">아직 신청한 홍보 슬롯이 없습니다.</p>'}</section>` : ''}
+    ${state.user ? `<section class="story-box"><h3>📋 내 홍보 신청 내역 (${(mine.requests || []).length}건)</h3>${(mine.requests || []).length ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>#</th><th>상품</th><th>제목</th><th>희망 시작일</th><th>금액</th><th>결제수단</th><th>상태</th><th>신청일</th></tr></thead><tbody>${mine.requests.map((r) => `<tr><td>${r.pr_id}</td><td>${esc(PROMO_SLOT_NAME[r.pr_slot] || r.pr_slot)}</td><td>${esc(r.pr_title)}</td><td>${esc(r.pr_start_date)}</td><td>${mmFmt(r.pr_price)}</td><td>${r.pr_payment_method ? payMethodBadgeHtml(r.pr_payment_method) : '—'}</td><td><span class="pill ${r.pr_status === 'pending' ? 'pill-warn' : (r.pr_status === 'approved' ? 'pill-ok' : '')}">${promoStatusLabel(r.pr_status)}</span>${r.admin_memo ? `<br/><small class="muted">${esc(r.admin_memo)}</small>` : ''}</td><td>${esc(String(r.created_at).slice(0, 10))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">아직 신청한 홍보 슬롯이 없습니다.</p>'}</section>` : ''}
   </div>`;
   root().querySelectorAll('[data-pick-slot]').forEach((b) => b.addEventListener('click', () => {
     const slot = b.dataset.pickSlot;
@@ -3985,11 +4195,28 @@ async function renderPromote(params) {
     $('#promoFormBox')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     if (!state.user) toast('로그인 후 신청할 수 있습니다.');
   }));
+  const promoPaySync = () => {
+    root().querySelectorAll('#promoPayMethods [data-pay-card]').forEach((c) => c.classList.toggle('selected', c.dataset.payCard === selPm));
+    const m = pmMethods.find((x) => x.key === selPm) || null;
+    const note = $('#promoPayNote');
+    if (note) {
+      const bad = Boolean(m && m.requires_pg && !m.pg_ready);
+      if (bad) {
+        note.hidden = false; note.classList.remove('hidden');
+        note.innerHTML = `<strong>⚠️ ${esc(m.label)} — PG 키 연동 전</strong> — 무통장 입금 또는 포인트 결제를 이용해 주세요. ${hasBank && selPm !== 'bank' ? '<button type="button" class="btn btn-accent" id="promoFallbackBank">🏦 무통장 입금으로 전환</button>' : ''}`;
+        $('#promoFallbackBank')?.addEventListener('click', () => { selPm = 'bank'; const r = root().querySelector('#promoPayMethods [data-pay-radio="bank"]'); if (r) r.checked = true; promoPaySync(); });
+      } else { note.hidden = true; note.classList.add('hidden'); note.innerHTML = ''; }
+      const btn = $('#promoSubmitBtn');
+      if (btn) btn.disabled = bad || !selPm || !state.user;
+    }
+  };
+  root().querySelectorAll('#promoPayMethods [data-pay-radio]').forEach((r) => r.addEventListener('change', () => { if (r.checked) { selPm = r.value; promoPaySync(); } }));
+  promoPaySync();
   $('#promoForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!state.user) { toast('로그인이 필요합니다.'); navigate('/login'); return; }
     try {
-      const r = await api('/api/promote/requests', { method: 'POST', body: JSON.stringify({ pr_slot: $('#pSlot').value, pr_title: $('#pTitle').value.trim(), pr_url: $('#pUrl').value.trim(), pr_start_date: $('#pStart').value, pr_copy: $('#pCopy').value.trim(), pr_contact: $('#pContact').value.trim() }) });
+      const r = await api('/api/promote/requests', { method: 'POST', body: JSON.stringify({ pr_slot: $('#pSlot').value, pr_title: $('#pTitle').value.trim(), pr_url: $('#pUrl').value.trim(), pr_start_date: $('#pStart').value, pr_copy: $('#pCopy').value.trim(), pr_contact: $('#pContact').value.trim(), payment_method: selPm }) });
       toast(`홍보 슬롯 신청이 접수되었습니다 (${mmFmt(r.pr_price)})`);
       renderPromote(new URLSearchParams(`slot=${r.slot}`));
     } catch (err) { toast(err.message); }
@@ -4089,9 +4316,63 @@ async function renderAdminOrders(main) {
   const d = await api('/api/admin/orders');
   const orders = d.orders || [];
   const bank = d.bank || {};
-  main.innerHTML = `<h2>주문 · 입금 확인</h2>
+  const ps = d.payment_settings || { methods: [], point: {}, pg: {} };
+  const methods = ps.methods || [];
+  const pgToss = (ps.pg && ps.pg.toss) || { configured: Boolean(d.toss_configured), label: '토스페이먼츠' };
+  const pgPortone = (ps.pg && ps.pg.portone) || { configured: Boolean(d.portone_configured), label: '포트원 (PortOne)' };
+  const pgBadge = (m) => (m.requires_pg
+    ? (m.pg_ready ? `<span class="pill pill-ok" data-pg-badge="${esc(m.key)}">PG 연동 완료</span>` : `<span class="pill pill-warn" data-pg-badge="${esc(m.key)}">PG 키 연동 전</span>`)
+    : `<span class="pill pill-ok" data-pg-badge="${esc(m.key)}">즉시 사용 가능</span>`);
+  const orderRows = orders.map((o) => {
+    const pm = o.payment_method || 'bank';
+    const usedPts = Number(o.mo_points || 0);
+    const payAmt = usedPts > 0 ? Number(o.mo_pay_amount || 0) : Number(o.mo_total || 0);
+    const cr = o.cash_receipt_type
+      ? `${esc(o.cash_receipt_label || cashReceiptLabel(o.cash_receipt_type))}${o.cash_receipt_no ? `<br/><small class="muted">${esc(o.cash_receipt_no)}</small>` : ''}`
+      : '<span class="muted">미신청</span>';
+    return `<tr data-order-row="${o.mo_id}">
+      <td>${o.mo_id}</td>
+      <td><strong>${esc(o.order_no)}</strong>${o.mo_memo ? `<br/><small class="muted">${esc(o.mo_memo)}</small>` : ''}</td>
+      <td>${esc(o.mb_nick || o.mb_id)} <small class="muted">@${esc(o.mb_id)}</small><br/><small class="muted">${esc(o.mo_name)}</small></td>
+      <td>${esc(o.mo_contact)}</td>
+      <td>${(o.items || []).map((i) => `${esc(i.ap_title)} × ${Number(i.quantity)}`).join('<br/>')}</td>
+      <td data-label="결제수단">${payMethodBadgeHtml(pm)}${pm === 'bank' || pm === 'point' ? '' : `<br/><small class="muted">${esc(o.mo_bank_info || '')}</small>`}</td>
+      <td data-label="주문금액">${mmFmt(o.mo_total)}</td>
+      <td data-label="사용 포인트">${usedPts > 0 ? `<strong>${usedPts.toLocaleString()} P</strong>` : '<span class="muted">—</span>'}</td>
+      <td data-label="실결제 금액"><strong>${mmFmt(payAmt)}</strong></td>
+      <td data-label="현금영수증">${cr}</td>
+      <td><span class="pill ${o.mo_status === 'pending' ? 'pill-warn' : (o.mo_status === 'paid' ? 'pill-ok' : '')}">${orderStatusLabel(o.mo_status, pm)}</span></td>
+      <td>${esc(String(o.created_at).slice(0, 16))}${o.paid_at ? `<br/><small class="muted">${pm === 'point' ? '결제완료' : '입금확인'} ${esc(String(o.paid_at).slice(0, 16))} (${esc(o.paid_by || '')})</small>` : ''}</td>
+      <td>${o.mo_status === 'pending' ? `<button type="button" class="btn btn-accent" data-adm-paid="${o.mo_id}">입금 확인 완료</button> <button type="button" class="btn" data-adm-ocancel="${o.mo_id}">취소</button>` : ''}${o.mo_status === 'paid' ? `<button type="button" class="btn" data-adm-opending="${o.mo_id}">확인 취소</button>${usedPts > 0 ? ` <button type="button" class="btn btn-danger" data-adm-ocancel="${o.mo_id}">취소 · 포인트 환급</button>` : ''}` : ''}${o.mo_status === 'cancelled' ? `<button type="button" class="btn" data-adm-opending="${o.mo_id}">대기로</button>` : ''}</td></tr>`;
+  }).join('');
+  main.innerHTML = `<h2>주문 · 결제 관리</h2>
+    <section class="story-box pay-settings-box">
+      <h3>💳 결제수단 7종 · 포인트 결제 설정</h3>
+      <p class="adm-note">결제수단별 ON/OFF와 포인트 결제 한도를 설정합니다. PG 연동 상태는 <strong>연동 여부만</strong> 표시하며 시크릿 키 값은 절대 노출하지 않습니다.</p>
+      <div class="pg-status-row">
+        <span class="pill ${pgToss.configured ? 'pill-ok' : 'pill-warn'}" data-pg-status="toss">${pgToss.configured ? '✅ 연동됨' : '⚪ 미연동'} · ${esc(pgToss.label)} <code>TOSS_CLIENT_KEY</code></span>
+        <span class="pill ${pgPortone.configured ? 'pill-ok' : 'pill-warn'}" data-pg-status="portone">${pgPortone.configured ? '✅ 연동됨' : '⚪ 미연동'} · ${esc(pgPortone.label)} <code>PORTONE_STORE_ID</code></span>
+      </div>
+      <form id="paySettingsForm" class="stack-form" style="max-width:960px;">
+        <div class="pay-admin-grid">${methods.map((m) => `<label class="pay-admin-row ${m.enabled ? 'on' : ''}" data-pay-admin="${esc(m.key)}" style="--pm-color:${esc(m.color || '#64748b')};--pm-text:${esc(m.color_text || '#ffffff')}">
+          <span class="pay-card-icon" aria-hidden="true">${esc(m.icon)}</span>
+          <span class="pay-admin-info"><strong>${esc(m.label)}</strong><small>${esc(m.desc || '')}</small></span>
+          <span class="pay-admin-badge">${pgBadge(m)}</span>
+          <span class="pay-switch"><input type="checkbox" data-pm-toggle="${esc(m.key)}" ${m.enabled ? 'checked' : ''}/><span class="pay-switch-label">${m.enabled ? 'ON' : 'OFF'}</span></span>
+        </label>`).join('')}</div>
+        <div class="pay-admin-point">
+          <h4>⭐ OMP 포인트 결제 설정</h4>
+          <div class="two-col">
+            <label>최소 사용 포인트 (P) <input id="ptMin" type="number" min="0" max="1000000" step="100" value="${Number(ps.point && ps.point.min !== undefined ? ps.point.min : 100)}"/></label>
+            <label>최대 할인 비율 (%) <input id="ptMaxRatio" type="number" min="1" max="100" step="1" value="${Number(ps.point && ps.point.max_ratio !== undefined ? ps.point.max_ratio : 100)}"/></label>
+          </div>
+          <p class="adm-note" style="margin:0;">1P = 1원 · 포인트 결제 ON/OFF는 위 <strong>⭐ OMP 포인트</strong> 토글입니다. 전액 포인트 결제는 즉시 결제 완료·다운로드 오픈, 주문 취소 시 포인트 자동 환급 + 포인트 로그 기록.</p>
+        </div>
+        <div class="form-actions"><button class="btn btn-accent" type="submit" id="paySettingsSave">결제 설정 저장</button></div>
+      </form>
+    </section>
     <section class="story-box"><h3>🏦 무통장 입금 계좌 설정</h3>
-      <p class="adm-note">구매자가 주문할 때 안내되는 입금 계좌입니다. 비어 있으면 “관리자 계좌 설정 예정”으로 안내됩니다. ${d.toss_configured ? '(TOSS_CLIENT_KEY 설정됨 — 온라인 결제 연동 준비 중, 현재는 무통장 접수)' : '(Toss 미연동 — 무통장 입금으로 접수)'}</p>
+      <p class="adm-note">무통장 입금 주문에서 구매자에게 안내되는 입금 계좌입니다. 비어 있으면 “관리자 계좌 설정 예정”으로 안내됩니다.</p>
       <form id="bankForm" class="stack-form" style="max-width:700px;">
         <div class="two-col"><label>은행 <input id="bkName" value="${esc(bank.bank_name || '')}" placeholder="예: 국민은행"/></label><label>계좌번호 <input id="bkAcct" value="${esc(bank.bank_account || '')}" placeholder="예: 123-45-6789-012"/></label></div>
         <label>예금주 <input id="bkHolder" value="${esc(bank.bank_holder || '')}" placeholder="예: OMP 운영팀"/></label>
@@ -4099,18 +4380,24 @@ async function renderAdminOrders(main) {
       </form>
     </section>
     <h3>주문 목록 (${orders.length}건)</h3>
-    <p class="adm-note"><strong>입금 확인 완료</strong>를 누르면 구매자의 /my-purchases(내 다운로드함)에 다운로드 링크가 즉시 열립니다.</p>
-    <div class="table-scroll"><table class="data-table"><thead><tr><th>#</th><th>주문번호</th><th>주문자</th><th>연락처</th><th>상품</th><th>금액</th><th>상태</th><th>일시 / 입금확인</th><th>관리</th></tr></thead><tbody>${orders.map((o) => `<tr>
-      <td>${o.mo_id}</td>
-      <td><strong>${esc(o.order_no)}</strong>${o.mo_memo ? `<br/><small class="muted">${esc(o.mo_memo)}</small>` : ''}</td>
-      <td>${esc(o.mb_nick || o.mb_id)} <small class="muted">@${esc(o.mb_id)}</small><br/><small class="muted">${esc(o.mo_name)}</small></td>
-      <td>${esc(o.mo_contact)}</td>
-      <td>${(o.items || []).map((i) => `${esc(i.ap_title)} × ${Number(i.quantity)}`).join('<br/>')}</td>
-      <td><strong>${mmFmt(o.mo_total)}</strong><br/><small class="muted">${esc(o.mo_bank_info || '')}</small></td>
-      <td><span class="pill ${o.mo_status === 'pending' ? 'pill-warn' : (o.mo_status === 'paid' ? 'pill-ok' : '')}">${orderStatusLabel(o.mo_status)}</span></td>
-      <td>${esc(String(o.created_at).slice(0, 16))}${o.paid_at ? `<br/><small class="muted">입금확인 ${esc(String(o.paid_at).slice(0, 16))} (${esc(o.paid_by || '')})</small>` : ''}</td>
-      <td>${o.mo_status === 'pending' ? `<button type="button" class="btn btn-accent" data-adm-paid="${o.mo_id}">입금 확인 완료</button> <button type="button" class="btn" data-adm-ocancel="${o.mo_id}">취소</button>` : ''}${o.mo_status === 'paid' ? `<button type="button" class="btn" data-adm-opending="${o.mo_id}">확인 취소</button>` : ''}${o.mo_status === 'cancelled' ? `<button type="button" class="btn" data-adm-opending="${o.mo_id}">대기로</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">주문이 없습니다.</td></tr>'}</tbody></table></div>`;
+    <p class="adm-note">무통장 입금 주문은 <strong>입금 확인 완료</strong>를 누르면 구매자 /my-purchases(내 다운로드함)의 다운로드 링크가 즉시 열립니다. 포인트 전액 결제 주문은 자동으로 결제 완료 처리되며, <strong>취소</strong> 시 사용 포인트가 자동 환급됩니다.</p>
+    <div class="table-scroll"><table class="data-table orders-table"><thead><tr><th>#</th><th>주문번호</th><th>주문자</th><th>연락처</th><th>상품</th><th>결제수단</th><th>주문금액</th><th>사용 포인트</th><th>실결제 금액</th><th>현금영수증</th><th>상태</th><th>일시 / 결제확인</th><th>관리</th></tr></thead><tbody>${orderRows || '<tr><td colspan="13" class="muted">주문이 없습니다.</td></tr>'}</tbody></table></div>`;
   const rerender = () => renderAdmin(new URLSearchParams('tab=orders'));
+  $('#paySettingsForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pm = {};
+    main.querySelectorAll('[data-pm-toggle]').forEach((c) => { pm[c.dataset.pmToggle] = c.checked; });
+    try {
+      await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ payment_methods: JSON.stringify(pm), point_min: Number($('#ptMin').value || 0), point_max_ratio: Number($('#ptMaxRatio').value || 100) }) });
+      toast('결제 설정을 저장했습니다.'); rerender();
+    } catch (err) { toast(err.message); }
+  });
+  main.querySelectorAll('[data-pm-toggle]').forEach((c) => c.addEventListener('change', () => {
+    const lbl = c.parentElement.querySelector('.pay-switch-label');
+    if (lbl) lbl.textContent = c.checked ? 'ON' : 'OFF';
+    const row = c.closest('.pay-admin-row');
+    if (row) row.classList.toggle('on', c.checked);
+  }));
   $('#bankForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -4119,11 +4406,15 @@ async function renderAdminOrders(main) {
     } catch (err) { toast(err.message); }
   });
   const setStatus = async (id, status, msg) => {
-    try { await api(`/api/admin/orders/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }); toast(msg); rerender(); } catch (err) { toast(err.message); }
+    try {
+      const r = await api(`/api/admin/orders/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      toast(Number(r.refunded_points) > 0 ? `${msg} · 포인트 ${Number(r.refunded_points).toLocaleString()}P 환급 완료` : msg);
+      rerender();
+    } catch (err) { toast(err.message); }
   };
   main.querySelectorAll('[data-adm-paid]').forEach((b) => b.addEventListener('click', () => setStatus(b.dataset.admPaid, 'paid', '입금 확인 완료 — 구매자 다운로드가 열렸습니다.')));
-  main.querySelectorAll('[data-adm-ocancel]').forEach((b) => b.addEventListener('click', () => { if (confirm('이 주문을 취소할까요?')) setStatus(b.dataset.admOcancel, 'cancelled', '주문을 취소했습니다.'); }));
-  main.querySelectorAll('[data-adm-opending]').forEach((b) => b.addEventListener('click', () => setStatus(b.dataset.admOpending, 'pending', '입금 대기로 되돌렸습니다.')));
+  main.querySelectorAll('[data-adm-ocancel]').forEach((b) => b.addEventListener('click', () => { if (confirm('이 주문을 취소할까요? 사용한 포인트는 자동 환급됩니다.')) setStatus(b.dataset.admOcancel, 'cancelled', '주문을 취소했습니다.'); }));
+  main.querySelectorAll('[data-adm-opending]').forEach((b) => b.addEventListener('click', () => setStatus(b.dataset.admOpending, 'pending', '대기 상태로 되돌렸습니다.')));
 }
 
 async function renderAdminPromote(main) {
@@ -4140,13 +4431,13 @@ async function renderAdminPromote(main) {
     </section>
     <h3>홍보 신청 목록 (${reqs.length}건)</h3>
     <p class="adm-note">승인하면 슬롯에 따라 <strong>상단 공지 띠 배너 · 홈 메인 롤링 배너 · 매거진 추천 글</strong>이 지정 시작일부터 자동 등록됩니다. 반려·승인 취소 시 연결된 배너는 OFF, 매거진 글은 숨김 처리됩니다.</p>
-    <div class="table-scroll"><table class="data-table"><thead><tr><th>#</th><th>상품</th><th>곡·아티스트 / URL</th><th>홍보 문구</th><th>희망 시작일</th><th>연락처</th><th>신청자</th><th>금액</th><th>상태</th><th>관리</th></tr></thead><tbody>${reqs.map((r) => `<tr>
+    <div class="table-scroll"><table class="data-table"><thead><tr><th>#</th><th>상품</th><th>곡·아티스트 / URL</th><th>홍보 문구</th><th>희망 시작일</th><th>연락처</th><th>신청자</th><th>결제수단</th><th>금액</th><th>상태</th><th>관리</th></tr></thead><tbody>${reqs.map((r) => `<tr>
       <td>${r.pr_id}</td><td>${esc(PROMO_SLOT_NAME[r.pr_slot] || r.pr_slot)}</td>
       <td><strong>${esc(r.pr_title)}</strong>${r.pr_url ? `<br/><small><a href="${esc(r.pr_url)}" target="_blank" rel="noopener noreferrer">${esc(r.pr_url.slice(0, 60))}</a></small>` : ''}</td>
       <td style="max-width:220px;"><small>${esc(r.pr_copy)}</small></td>
-      <td>${esc(r.pr_start_date)}</td><td>${esc(r.pr_contact)}</td><td>${esc(r.mb_nick || r.mb_id)}</td><td>${mmFmt(r.pr_price)}</td>
+      <td>${esc(r.pr_start_date)}</td><td>${esc(r.pr_contact)}</td><td>${esc(r.mb_nick || r.mb_id)}</td><td>${r.pr_payment_method ? payMethodBadgeHtml(r.pr_payment_method) : '—'}</td><td>${mmFmt(r.pr_price)}</td>
       <td><span class="pill ${r.pr_status === 'pending' ? 'pill-warn' : (r.pr_status === 'approved' ? 'pill-ok' : '')}">${promoStatusLabel(r.pr_status)}</span>${r.pr_linked_type ? `<br/><small class="muted">연결: ${esc(r.pr_linked_type)} #${r.pr_linked_id}</small>` : ''}</td>
-      <td><input style="width:120px" data-promo-memo="${r.pr_id}" value="${esc(r.admin_memo || '')}" placeholder="관리 메모"/>${r.pr_status !== 'approved' ? ` <button type="button" class="btn btn-accent" data-promo-set="${r.pr_id}" data-val="approved">승인</button>` : ''}${r.pr_status !== 'rejected' ? ` <button type="button" class="btn" data-promo-set="${r.pr_id}" data-val="rejected">반려</button>` : ''}${r.pr_status === 'approved' ? ` <button type="button" class="btn" data-promo-set="${r.pr_id}" data-val="pending">승인 취소</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">홍보 신청이 없습니다.</td></tr>'}</tbody></table></div>`;
+      <td><input style="width:120px" data-promo-memo="${r.pr_id}" value="${esc(r.admin_memo || '')}" placeholder="관리 메모"/>${r.pr_status !== 'approved' ? ` <button type="button" class="btn btn-accent" data-promo-set="${r.pr_id}" data-val="approved">승인</button>` : ''}${r.pr_status !== 'rejected' ? ` <button type="button" class="btn" data-promo-set="${r.pr_id}" data-val="rejected">반려</button>` : ''}${r.pr_status === 'approved' ? ` <button type="button" class="btn" data-promo-set="${r.pr_id}" data-val="pending">승인 취소</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="11" class="muted">홍보 신청이 없습니다.</td></tr>'}</tbody></table></div>`;
   const rerender = () => renderAdmin(new URLSearchParams('tab=promote'));
   $('#promoSlotsForm').addEventListener('submit', async (e) => {
     e.preventDefault();

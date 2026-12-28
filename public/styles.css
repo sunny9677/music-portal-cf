@@ -1320,3 +1320,89 @@ div.mkt-detail-img.mkt-thumb-empty { font-size: 72px; }
 html[data-view-mode="mobile"] .mkt-grid,
 html[data-view-mode="mobile"] .am-grid { grid-template-columns: minmax(0, 1fr); }
 html[data-view-mode="mobile"] .mkt-detail { grid-template-columns: minmax(0, 1fr); }
+
+/* =====================================================================
+   v5.3: 결제수단 7종 (공식 컬러 라디오 카드) · OMP 포인트 결제 · 현금영수증 · 관리자 결제 설정
+   ===================================================================== */
+.pay-methods { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; margin: 4px 0 10px; }
+.pay-card { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 11px 30px 11px 12px; border-radius: 12px; border: 2px solid var(--border); background: var(--surface); cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease, background .15s ease; }
+.pay-card:hover { border-color: var(--pm-color, #64748b); }
+.pay-card input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.pay-card-icon { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; font-size: 20px; line-height: 1; background: var(--pm-color, #64748b); color: var(--pm-text, #ffffff); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08); }
+.pay-card-body { display: flex; flex-direction: column; min-width: 0; gap: 2px; flex: 1; }
+.pay-card-body strong { font-size: 13.5px; color: var(--navy); line-height: 1.3; }
+.pay-card-body small { font-size: 11px; color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
+.pay-card-flag { align-self: flex-start; font-style: normal; font-size: 10.5px; font-weight: 800; padding: 1px 6px; border-radius: 99px; background: #fef3c7; color: #92400e; margin-top: 2px; }
+.pay-card.selected { border-color: var(--pm-color, #64748b); background: color-mix(in srgb, var(--pm-color, #64748b) 6%, var(--surface)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pm-color, #64748b) 30%, transparent); }
+.pay-card.selected::after { content: '✓'; position: absolute; top: 6px; right: 8px; width: 20px; height: 20px; border-radius: 99px; background: var(--pm-color, #64748b); color: var(--pm-text, #ffffff); font-size: 12px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
+.pay-card.pay-card-pg-pending { border-style: dashed; }
+.pay-methods-compact { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+.pay-methods-compact .pay-card { padding: 9px 10px; }
+.pay-methods-compact .pay-card-icon { width: 34px; height: 34px; font-size: 17px; }
+.pay-note { margin: 8px 0; padding: 10px 12px; border-radius: 9px; background: rgba(234, 179, 8, .14); border: 1px solid #eab308; font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pay-note[hidden] { display: none !important; }
+.pay-point-box, .pay-cr-box { margin: 10px 0; padding: 11px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.pay-point-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; font-size: 13px; }
+.pay-balance { font-size: 12.5px; color: var(--muted); }
+.pay-balance strong { color: var(--purple-bright); }
+.pay-point-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.pay-point-row label { flex: 1 1 180px; min-width: 0; font-size: 12px; font-weight: 700; }
+.pay-point-row input { width: 100%; margin-top: 4px; }
+.pay-point-row .btn { flex: 0 0 auto; }
+.pay-bank-box { margin: 10px 0; }
+.pay-cr-box h4, .pay-promo-box h4 { margin: 0 0 8px; font-size: 13px; color: var(--navy); }
+.pay-summary { margin-top: 12px; padding: 11px 13px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
+.pay-summary > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.pay-summary .pay-summary-final { border-top: 1px dashed var(--border); padding-top: 7px; margin-top: 2px; font-size: 15px; }
+.pay-summary .pay-summary-final strong { font-size: 20px; color: var(--purple-bright); }
+.pay-warn { color: #b45309; font-weight: 700; }
+.pay-badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 99px; font-size: 11.5px; font-weight: 800; background: var(--pm-color, #64748b); color: var(--pm-text, #ffffff); white-space: nowrap; }
+.pay-promo-box { margin: 6px 0 10px; padding: 11px 12px; border: 1px dashed var(--border); border-radius: 10px; background: var(--surface); }
+.pay-promo-box .pay-note { margin-bottom: 0; }
+
+/* 관리자 주문·결제 설정 */
+.pg-status-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+.pg-status-row .pill { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.pg-status-row code { font-size: 11px; background: rgba(0, 0, 0, .08); padding: 1px 5px; border-radius: 4px; }
+.pay-admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 8px; margin-bottom: 12px; }
+.pay-admin-row { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 9px 10px; border-radius: 10px; border: 1.5px solid var(--border); background: var(--surface); cursor: pointer; }
+.pay-admin-row.on { border-color: var(--pm-color, #64748b); }
+.pay-admin-row:not(.on) { opacity: .62; }
+.pay-admin-row .pay-card-icon { width: 34px; height: 34px; font-size: 17px; }
+.pay-admin-info { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
+.pay-admin-info strong { font-size: 12.5px; color: var(--navy); }
+.pay-admin-info small { font-size: 10.5px; color: var(--muted); overflow-wrap: anywhere; }
+.pay-admin-badge { flex: 0 0 auto; }
+.pay-admin-badge .pill { font-size: 10.5px; padding: 2px 6px; white-space: nowrap; }
+.pay-switch { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; flex: 0 0 auto; font-size: 10.5px; font-weight: 800; color: var(--muted); }
+.pay-switch input { width: 18px; height: 18px; cursor: pointer; accent-color: #7c3aed; }
+.pay-admin-point { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); margin-bottom: 10px; }
+.pay-admin-point h4 { margin: 0 0 8px; font-size: 13px; }
+.orders-table td { vertical-align: top; }
+.my-order-meta { margin-top: 6px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.my-order-meta strong { color: var(--text); }
+
+@media (max-width: 720px) {
+  .pay-methods, .pay-methods-compact { grid-template-columns: minmax(0, 1fr); }
+  .pay-card { padding: 10px; }
+  .pay-card-body strong { font-size: 13px; }
+  .pay-point-row label { flex: 1 1 100%; }
+  .pay-point-row .btn { flex: 1 1 auto; }
+  .pay-admin-grid { grid-template-columns: minmax(0, 1fr); }
+  .pay-admin-row { flex-wrap: wrap; }
+  .pay-admin-info { flex: 1 1 140px; }
+  .pay-admin-badge { order: 4; }
+  .pay-summary .pay-summary-final strong { font-size: 18px; }
+  .pg-status-row .pill { white-space: normal; }
+}
+
+/* v5.3 fix: .stack-form label 규칙보다 우선 — 결제 카드/관리자 결제 행은 가로 배치 유지 */
+.stack-form label.pay-card,
+.stack-form label.pay-admin-row { flex-direction: row; align-items: center; font-size: inherit; font-weight: inherit; }
+.stack-form label.pay-card { gap: 10px; }
+.stack-form label.pay-admin-row { gap: 9px; }
+.stack-form .pay-card input,
+.stack-form .pay-switch input { padding: 0; border: 0; border-radius: 0; background: transparent; margin: 0; }
+.stack-form .pay-card input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.stack-form .pay-card-body strong { font-size: 13.5px; }
+.stack-form .pay-card-body small { font-weight: 400; }
