@@ -15,7 +15,7 @@
  *   · D1 스키마는 ensureSchema() 가 요청 시 1회 멱등(idempotent) 적용 — 기존 데이터 무손실
  */
 
-const APP_VERSION = '4.9';
+const APP_VERSION = '5.0';
 const SESSION_COOKIE = 'mp_session';
 const SESSION_DAYS = 7;
 const PBKDF2_ITERATIONS = 100000;
@@ -58,8 +58,9 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Frame-Options': 'DENY',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  // v5.0: Cloudflare Turnstile(무료 봇 방지) + 카카오 JS SDK(설정 시) 허용
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.ytimg.com https://img.youtube.com data:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+    "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://t1.kakaocdn.net; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.ytimg.com https://img.youtube.com https://t1.kakaocdn.net data:; frame-src https://www.youtube.com https://www.youtube-nocookie.com https://challenges.cloudflare.com https://*.kakao.com; connect-src 'self' https://challenges.cloudflare.com https://*.kakao.com; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
 };
 
 export default {
@@ -172,6 +173,28 @@ function ensureSchema(env) {
           po_content TEXT NOT NULL,
           created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )`,
+        // v5.0: 소셜 로그인(OAuth) 계정 연결 · 회원가입 봇 방지 기록
+        `CREATE TABLE IF NOT EXISTS member_oauth (
+          mo_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          provider TEXT NOT NULL,
+          provider_uid TEXT NOT NULL,
+          mb_id TEXT NOT NULL,
+          email TEXT NOT NULL DEFAULT '',
+          nick TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          last_login_at TEXT,
+          UNIQUE(provider, provider_uid)
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_member_oauth_mb ON member_oauth(mb_id)`,
+        `CREATE TABLE IF NOT EXISTS signup_attempts (
+          sa_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ip TEXT NOT NULL DEFAULT '',
+          mb_id TEXT NOT NULL DEFAULT '',
+          outcome TEXT NOT NULL DEFAULT '',
+          detail TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_signup_attempts_ip ON signup_attempts(ip, created_at)`,
       ];
       for (const sql of ddl) {
         try { await db.prepare(sql).run(); } catch (e) { console.error('ddl:', sql.slice(0, 60), e); }
@@ -214,6 +237,12 @@ async function handleApi(request, env, url, pathname, method) {
   if (pathname === '/api/auth/find-id' && method === 'POST') return handleFindId(request, env);
   if (pathname === '/api/auth/request-reset' && method === 'POST') return handleRequestReset(request, env, url);
   if (pathname === '/api/auth/reset-password' && method === 'POST') return handleResetPassword(request, env);
+  // v5.0: 소셜 로그인(OAuth) — 카카오 · 네이버 · 구글 · 페이스북
+  const oauthMatch = pathname.match(/^\/api\/auth\/oauth\/(kakao|naver|google|facebook)\/(start|callback)$/);
+  if (oauthMatch && method === 'GET') {
+    if (oauthMatch[2] === 'start') return handleOAuthStart(request, env, url, oauthMatch[1]);
+    return handleOAuthCallback(request, env, url, oauthMatch[1]);
+  }
 
   // --- Home & Public Hubs ---
   if (pathname === '/api/home' && method === 'GET') return handleHome(env);
@@ -541,6 +570,8 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
     title = '쪽지함 · 1:1 채팅 | OMP';
   } else if (pathname === '/login') {
     title = '로그인 · 회원가입 | OMP';
+  } else if (pathname === '/register') {
+    title = '회원가입 | OMP';
   } else if (pathname === '/reset-password') {
     title = '비밀번호 재설정 | OMP';
   } else if (pathname.startsWith('/member/')) {
@@ -837,25 +868,120 @@ async function clearLoginFail(env, key) {
   await env.DB.prepare('DELETE FROM login_attempts WHERE attempt_key = ?').bind(key).run();
 }
 
+// =====================================================================
+// v5.0: 회원가입 봇 방지 — 허니팟 · 제출 속도 제한 · IP 시간당 제한 · Turnstile(선택)
+// =====================================================================
+function clientIp(request) {
+  const h = request.headers;
+  const ip = (h.get('CF-Connecting-IP') || h.get('X-Forwarded-For') || h.get('X-Real-IP') || '').split(',')[0].trim();
+  return ip || 'unknown';
+}
+
+async function recordSignupAttempt(env, ip, mbId, outcome, detail) {
+  try {
+    await env.DB.prepare('INSERT INTO signup_attempts (ip, mb_id, outcome, detail) VALUES (?, ?, ?, ?)')
+      .bind(String(ip || 'unknown'), String(mbId || '').slice(0, 40), String(outcome || '').slice(0, 20), String(detail || '').slice(0, 120))
+      .run();
+  } catch (e) { console.error('recordSignupAttempt:', e); }
+}
+
+async function verifyTurnstile(env, token, ip) {
+  const secret = String(env.TURNSTILE_SECRET_KEY || '').trim();
+  if (!secret) return { ok: true, skipped: true }; // 미설정 시 허니팟+속도제한으로 기본 방어
+  if (!token) return { ok: false, skipped: false, reason: 'missing_token' };
+  try {
+    const form = new URLSearchParams({ secret, response: String(token) });
+    if (ip && ip !== 'unknown') form.set('remoteip', ip);
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: form });
+    const data = await res.json().catch(() => ({}));
+    return { ok: Boolean(data && data.success), skipped: false, reason: data?.success ? '' : (data?.['error-codes'] || []).join(',') };
+  } catch (e) {
+    console.error('turnstile verify error:', e);
+    return { ok: false, skipped: false, reason: 'verify_error' };
+  }
+}
+
+// 허니팟 필드 이름 — 화면에는 보이지 않지만 봇이 자동으로 채우는 입력칸
+const SIGNUP_HONEYPOT_FIELD = 'hp_field';
+const SIGNUP_MIN_ELAPSED_MS = 2000; // 폼이 표시된 뒤 최소 2초
+const SIGNUP_MAX_ELAPSED_MS = 2 * 60 * 60 * 1000; // 2시간이 지난 양식은 만료
+const SIGNUP_IP_MAX_PER_HOUR = 3; // IP당 시간당 가입 성공 상한
+const SIGNUP_IP_MAX_ATTEMPTS = 15; // IP당 시간당 전체 시도 상한
+
 async function handleRegister(request, env) {
   const body = await readJsonBody(request);
   if (!body) return json({ error: '잘못된 요청 형식입니다.' }, 400);
+  const ip = clientIp(request);
   const mb_id = String(body.mb_id || '').trim();
   const mb_password = String(body.mb_password || '');
   const mb_name = String(body.mb_name || '').trim();
   const mb_nick = String(body.mb_nick || '').trim();
   const mb_email = String(body.mb_email || '').trim().toLowerCase();
 
-  if (!/^[a-zA-Z0-9_-]{3,20}$/.test(mb_id)) return json({ error: '아이디는 영문, 숫자, _, - 만 사용하여 3~20자로 입력하세요.' }, 400);
-  if (mb_password.length < 8) return json({ error: '비밀번호는 8자 이상으로 입력하세요.' }, 400);
-  if (mb_name.length < 2 || mb_nick.length < 2) return json({ error: '이름과 닉네임을 2자 이상 입력하세요.' }, 400);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mb_email)) return json({ error: '올바른 이메일 주소를 입력하세요.' }, 400);
+  // ① 허니팟 숨김 필드 — 봇이 채웠다면 즉시 거절
+  const honeypot = String(body[SIGNUP_HONEYPOT_FIELD] ?? '').trim();
+  if (honeypot) {
+    await recordSignupAttempt(env, ip, mb_id, 'blocked', 'honeypot');
+    await logAudit(env, mb_id.slice(0, 20), 'signup_blocked', `honeypot ip=${ip}`);
+    return json({ error: '가입 요청이 자동 방지 필터에 의해 차단되었습니다. 사람이 직접 가입 양식을 다시 작성해 주세요.' }, 400);
+  }
+
+  // ② 제출 속도 제한 — 폼 렌더 후 2초 미만 초고속 제출 거절(너무 오래된 양식도 거절)
+  const elapsed = Number(body.form_elapsed_ms);
+  if (!Number.isFinite(elapsed) || elapsed < SIGNUP_MIN_ELAPSED_MS) {
+    await recordSignupAttempt(env, ip, mb_id, 'blocked', 'too_fast');
+    await logAudit(env, mb_id.slice(0, 20), 'signup_blocked', `too_fast(${Number.isFinite(elapsed) ? Math.round(elapsed) : 'na'}ms) ip=${ip}`);
+    return json({ error: '제출이 너무 빨라 차단되었습니다. 잠시 후 다시 시도해 주세요.' }, 400);
+  }
+  if (elapsed > SIGNUP_MAX_ELAPSED_MS) {
+    await recordSignupAttempt(env, ip, mb_id, 'blocked', 'stale_form');
+    return json({ error: '가입 양식이 오래되었습니다. 페이지를 새로고침한 뒤 다시 시도해 주세요.' }, 400);
+  }
+
+  // ②-b IP당 시간당 가입 제한
+  let rate = null;
+  try {
+    rate = await env.DB.prepare(
+      "SELECT SUM(CASE WHEN outcome = 'ok' THEN 1 ELSE 0 END) AS ok_cnt, COUNT(*) AS total FROM signup_attempts WHERE ip = ? AND created_at >= datetime('now', '-1 hour')"
+    ).bind(ip).first();
+  } catch (e) { console.error('signup rate:', e); }
+  if ((Number(rate?.ok_cnt) || 0) >= SIGNUP_IP_MAX_PER_HOUR || (Number(rate?.total) || 0) >= SIGNUP_IP_MAX_ATTEMPTS) {
+    await recordSignupAttempt(env, ip, mb_id, 'blocked', 'ip_limit');
+    await logAudit(env, mb_id.slice(0, 20), 'signup_blocked', `ip_limit ip=${ip}`);
+    return json({ error: '같은 네트워크에서 짧은 시간에 가입 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.' }, 429);
+  }
+
+  // ③ Cloudflare Turnstile — 키가 설정된 경우에만 자동 검증(미설정 시 통과)
+  const turnstile = await verifyTurnstile(env, String(body.turnstile_token || ''), ip);
+  if (!turnstile.ok) {
+    await recordSignupAttempt(env, ip, mb_id, 'blocked', 'turnstile');
+    await logAudit(env, mb_id.slice(0, 20), 'signup_blocked', `turnstile(${turnstile.reason || ''}) ip=${ip}`);
+    return json({ error: '자동 가입 방지 인증(Turnstile)을 통과하지 못했습니다. 인증을 다시 완료해 주세요.' }, 400);
+  }
+
+  if (!/^[a-zA-Z0-9_-]{3,20}$/.test(mb_id)) {
+    await recordSignupAttempt(env, ip, mb_id, 'fail', 'bad_id');
+    return json({ error: '아이디는 영문, 숫자, _, - 만 사용하여 3~20자로 입력하세요.' }, 400);
+  }
+  if (mb_password.length < 8) {
+    await recordSignupAttempt(env, ip, mb_id, 'fail', 'bad_pw');
+    return json({ error: '비밀번호는 8자 이상으로 입력하세요.' }, 400);
+  }
+  if (mb_name.length < 2 || mb_nick.length < 2) {
+    await recordSignupAttempt(env, ip, mb_id, 'fail', 'bad_name');
+    return json({ error: '이름과 닉네임을 2자 이상 입력하세요.' }, 400);
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mb_email)) {
+    await recordSignupAttempt(env, ip, mb_id, 'fail', 'bad_email');
+    return json({ error: '올바른 이메일 주소를 입력하세요.' }, 400);
+  }
 
   const dup = await env.DB
     .prepare('SELECT mb_id, mb_nick, mb_email FROM members WHERE mb_id = ? OR mb_nick = ? OR mb_email = ?')
     .bind(mb_id, mb_nick, mb_email)
     .first();
   if (dup) {
+    await recordSignupAttempt(env, ip, mb_id, 'fail', 'duplicate');
     if (dup.mb_id === mb_id) return json({ error: '이미 사용 중인 아이디입니다.' }, 409);
     if (dup.mb_nick === mb_nick) return json({ error: '이미 사용 중인 닉네임입니다.' }, 409);
     return json({ error: '이미 등록된 이메일입니다.' }, 409);
@@ -871,6 +997,8 @@ async function handleRegister(request, env) {
     env.DB.prepare('INSERT INTO point_logs (mb_id, po_point, po_content) VALUES (?, ?, ?)').bind(mb_id, POINT_REGISTER, '회원가입 축하 포인트'),
     env.DB.prepare('INSERT INTO sessions (token, mb_id, expires_at) VALUES (?, ?, ?)').bind(token, mb_id, expiresAt),
   ]);
+  await recordSignupAttempt(env, ip, mb_id, 'ok', 'password');
+  await logAudit(env, mb_id, 'signup_ok', `password ip=${ip}`);
 
   return json({ user: { mb_id, mb_name, mb_nick, mb_email, mb_level: 1, mb_point: POINT_REGISTER, mb_status: 'active' } }, 201, {
     'Set-Cookie': buildSessionCookie(token, maxAge),
@@ -912,6 +1040,213 @@ async function handleLogin(request, env) {
   safeUser.mb_point = Number(member.mb_point || 0) + (attended ? POINT_LOGIN_DAILY : 0);
   safeUser.mb_last_login = new Date().toISOString();
   return json({ user: safeUser, daily_attendance: attended ? POINT_LOGIN_DAILY : 0 }, 200, { 'Set-Cookie': buildSessionCookie(token, maxAge) });
+}
+
+// =====================================================================
+// v5.0: 소셜 로그인 / 자동 회원가입 (OAuth 2.0 — 카카오 · 네이버 · 구글 · 페이스북)
+//   · 환경변수(Client ID/Secret)가 설정된 provider 만 실제 OAuth 동작
+//   · 미설정 provider 는 /login?oauth_error=not_configured 로 안내(에러/500 금지)
+//   · Redirect URI: https://<도메인>/api/auth/oauth/<provider>/callback
+// =====================================================================
+const OAUTH_PROVIDERS = ['kakao', 'naver', 'google', 'facebook'];
+const OAUTH_LABELS = { kakao: '카카오', naver: '네이버', google: '구글', facebook: '페이스북' };
+const OAUTH_STATE_COOKIE = 'mp_oauth_state';
+const OAUTH_NEXT_COOKIE = 'mp_oauth_next';
+const OAUTH_ENV_KEYS = {
+  kakao: ['KAKAO_CLIENT_ID', 'KAKAO_CLIENT_SECRET'],
+  naver: ['NAVER_CLIENT_ID', 'NAVER_CLIENT_SECRET'],
+  google: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
+  facebook: ['FACEBOOK_CLIENT_ID', 'FACEBOOK_CLIENT_SECRET'],
+};
+const OAUTH_NOT_CONFIGURED_MSG = '관리자 소셜 로그인 키 연동 전 — 곧 열려요';
+
+function oauthCreds(env, provider) {
+  const [idKey, secretKey] = OAUTH_ENV_KEYS[provider] || ['', ''];
+  return {
+    clientId: idKey ? String(env[idKey] || '').trim() : '',
+    clientSecret: secretKey ? String(env[secretKey] || '').trim() : '',
+  };
+}
+function isOAuthConfigured(env, provider) {
+  if (!OAUTH_PROVIDERS.includes(provider)) return false;
+  const { clientId, clientSecret } = oauthCreds(env, provider);
+  if (!clientId) return false;
+  if (provider === 'kakao') return true; // 카카오 REST API 키는 Client Secret 없이도 동작(설정 시 함께 전송)
+  return Boolean(clientSecret);
+}
+function oauthRedirectUri(url, provider) {
+  return `${url.origin}/api/auth/oauth/${provider}/callback`;
+}
+function oauthCookie(name, value, maxAge) {
+  return `${name}=${encodeURIComponent(value)}; Path=/api/auth/oauth; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+function oauthFailUrl(url, provider, code) {
+  return `${url.origin}/login?oauth_error=${encodeURIComponent(code)}&provider=${encodeURIComponent(provider)}`;
+}
+
+async function handleOAuthStart(request, env, url, provider) {
+  try {
+    if (!isOAuthConfigured(env, provider)) {
+      return Response.redirect(oauthFailUrl(url, provider, 'not_configured'), 302);
+    }
+    const { clientId } = oauthCreds(env, provider);
+    const redirectUri = oauthRedirectUri(url, provider);
+    const state = generateSessionToken().slice(0, 32);
+    const nextRaw = String(url.searchParams.get('next') || '/').trim();
+    const next = nextRaw.startsWith('/') && !nextRaw.startsWith('//') ? nextRaw.slice(0, 200) : '/';
+    let authorizeUrl = '';
+    if (provider === 'kakao') {
+      authorizeUrl = `https://kauth.kakao.com/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`;
+    } else if (provider === 'naver') {
+      authorizeUrl = `https://nid.naver.com/oauth2.0/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`;
+    } else if (provider === 'google') {
+      authorizeUrl = `https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent('openid email profile')}&state=${state}&prompt=select_account`;
+    } else if (provider === 'facebook') {
+      authorizeUrl = `https://www.facebook.com/v19.0/dialog/oauth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}&response_type=code&scope=${encodeURIComponent('email,public_profile')}`;
+    }
+    const headers = new Headers({ Location: authorizeUrl, 'Cache-Control': 'no-store' });
+    headers.append('Set-Cookie', oauthCookie(OAUTH_STATE_COOKIE, state, 600));
+    headers.append('Set-Cookie', oauthCookie(OAUTH_NEXT_COOKIE, next, 600));
+    return new Response(null, { status: 302, headers });
+  } catch (e) {
+    console.error('oauth start error:', e);
+    return Response.redirect(oauthFailUrl(url, provider, 'error'), 302);
+  }
+}
+
+async function oauthFetchJson(target, options) {
+  const res = await fetch(target, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`oauth http ${res.status}: ${JSON.stringify(data).slice(0, 200)}`);
+  return data;
+}
+
+async function handleOAuthCallback(request, env, url, provider) {
+  try {
+    if (!isOAuthConfigured(env, provider)) return Response.redirect(oauthFailUrl(url, provider, 'not_configured'), 302);
+    const q = url.searchParams;
+    if (q.get('error')) return Response.redirect(oauthFailUrl(url, provider, 'denied'), 302);
+    const code = String(q.get('code') || '').trim();
+    const state = String(q.get('state') || '').trim();
+    const cookies = parseCookies(request.headers.get('Cookie'));
+    if (!code || !state || !cookies[OAUTH_STATE_COOKIE] || cookies[OAUTH_STATE_COOKIE] !== state) {
+      return Response.redirect(oauthFailUrl(url, provider, 'state'), 302);
+    }
+    const nextRaw = String(cookies[OAUTH_NEXT_COOKIE] || '/');
+    const next = nextRaw.startsWith('/') && !nextRaw.startsWith('//') ? nextRaw.slice(0, 200) : '/';
+
+    const { clientId, clientSecret } = oauthCreds(env, provider);
+    const redirectUri = oauthRedirectUri(url, provider);
+    let profile = null;
+
+    if (provider === 'kakao') {
+      const form = new URLSearchParams({ grant_type: 'authorization_code', client_id: clientId, redirect_uri: redirectUri, code });
+      if (clientSecret) form.set('client_secret', clientSecret);
+      const tokenData = await oauthFetchJson('https://kauth.kakao.com/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' }, body: form.toString() });
+      const me = await oauthFetchJson('https://kapi.kakao.com/v2/user/me', { headers: { Authorization: `Bearer ${tokenData.access_token}` } });
+      const acc = me.kakao_account || {};
+      const kNick = String(acc.profile?.nickname || me.properties?.nickname || '').trim();
+      profile = { uid: String(me.id || ''), email: String(acc.email || '').trim().toLowerCase(), nick: kNick, name: String(acc.name || kNick).trim() };
+    } else if (provider === 'naver') {
+      const form = new URLSearchParams({ grant_type: 'authorization_code', client_id: clientId, client_secret: clientSecret, code, state });
+      const tokenData = await oauthFetchJson('https://nid.naver.com/oauth2.0/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form.toString() });
+      if (!tokenData.access_token) throw new Error('naver token missing');
+      const me = await oauthFetchJson('https://openapi.naver.com/v1/nid/me', { headers: { Authorization: `Bearer ${tokenData.access_token}` } });
+      const p = me.response || {};
+      profile = { uid: String(p.id || ''), email: String(p.email || '').trim().toLowerCase(), nick: String(p.nickname || p.name || '').trim(), name: String(p.name || p.nickname || '').trim() };
+    } else if (provider === 'google') {
+      const form = new URLSearchParams({ grant_type: 'authorization_code', client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, code });
+      const tokenData = await oauthFetchJson('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form.toString() });
+      const me = await oauthFetchJson('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: `Bearer ${tokenData.access_token}` } });
+      profile = { uid: String(me.sub || ''), email: String(me.email || '').trim().toLowerCase(), nick: String(me.nickname || me.name || '').trim(), name: String(me.name || me.nickname || '').trim() };
+    } else if (provider === 'facebook') {
+      const tq = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, client_secret: clientSecret, code });
+      const tokenData = await oauthFetchJson(`https://graph.facebook.com/v19.0/oauth/access_token?${tq.toString()}`);
+      const me = await oauthFetchJson(`https://graph.facebook.com/v19.0/me?fields=${encodeURIComponent('id,name,email')}&access_token=${encodeURIComponent(tokenData.access_token || '')}`);
+      profile = { uid: String(me.id || ''), email: String(me.email || '').trim().toLowerCase(), nick: String(me.name || '').trim(), name: String(me.name || '').trim() };
+    }
+
+    if (!profile || !profile.uid) return Response.redirect(oauthFailUrl(url, provider, 'profile'), 302);
+
+    const member = await findOrCreateOAuthMember(env, provider, profile);
+
+    const token = generateSessionToken();
+    const maxAge = SESSION_DAYS * 86400;
+    const expiresAt = new Date(Date.now() + maxAge * 1000).toISOString();
+    await env.DB.prepare('INSERT INTO sessions (token, mb_id, expires_at) VALUES (?, ?, ?)').bind(token, member.mb_id, expiresAt).run();
+    try { await env.DB.prepare("UPDATE members SET mb_last_login = datetime('now') WHERE mb_id = ?").bind(member.mb_id).run(); } catch (e) {}
+    await addPointsOnce(env, member.mb_id, POINT_LOGIN_DAILY, '출석 체크 (하루 첫 로그인)', 'attendance', kstDateKey());
+    await logAudit(env, member.mb_id, 'oauth_login', `${provider} 소셜 로그인`);
+
+    const headers = new Headers({ Location: `${url.origin}${next}`, 'Cache-Control': 'no-store' });
+    headers.append('Set-Cookie', buildSessionCookie(token, maxAge));
+    headers.append('Set-Cookie', oauthCookie(OAUTH_STATE_COOKIE, '', 0));
+    headers.append('Set-Cookie', oauthCookie(OAUTH_NEXT_COOKIE, '', 0));
+    return new Response(null, { status: 302, headers });
+  } catch (e) {
+    console.error('oauth callback error:', provider, e);
+    const msg = String((e && e.message) || '');
+    const code = msg === 'inactive' ? 'inactive' : 'exchange';
+    return Response.redirect(oauthFailUrl(url, provider, code), 302);
+  }
+}
+
+async function findOrCreateOAuthMember(env, provider, profile) {
+  const link = await env.DB.prepare('SELECT mb_id FROM member_oauth WHERE provider = ? AND provider_uid = ?').bind(provider, String(profile.uid)).first();
+  let mbId = link?.mb_id || '';
+  if (!mbId) {
+    let existing = null;
+    if (profile.email) existing = await env.DB.prepare('SELECT mb_id FROM members WHERE lower(mb_email) = ?').bind(profile.email).first();
+    if (existing) {
+      mbId = existing.mb_id; // 같은 이메일 계정이 있으면 자동 연결
+    } else {
+      // 자동 회원가입 — 소셜 프로필에서 아이디·닉네임·이메일을 만든다
+      const uidKey = String(profile.uid).replace(/[^a-zA-Z0-9]/g, '') || 'user';
+      const tail = uidKey.slice(-10) || 'user';
+      let baseId = `${provider}_${tail}`.slice(0, 20);
+      if (baseId.length < 3) baseId = `${provider}_${tail}`.padEnd(6, '0');
+      mbId = baseId;
+      for (let i = 0; i < 20; i++) {
+        const hit = await env.DB.prepare('SELECT mb_id FROM members WHERE mb_id = ?').bind(mbId).first();
+        if (!hit) break;
+        const suffix = String(i + 2);
+        mbId = `${baseId.slice(0, 20 - suffix.length)}${suffix}`;
+      }
+      const cleanNick = String(profile.nick || '').replace(/[\u0000-\u001f<>]/g, '').trim();
+      const nickBase = cleanNick.length >= 2 ? cleanNick.slice(0, 16) : `${OAUTH_LABELS[provider] || provider}회원`;
+      let nick = nickBase;
+      for (let i = 0; i < 20; i++) {
+        const hit = await env.DB.prepare('SELECT mb_id FROM members WHERE mb_nick = ?').bind(nick).first();
+        if (!hit) break;
+        const suffix = String(Math.floor(100 + Math.random() * 900));
+        nick = `${nickBase.slice(0, 16 - suffix.length)}${suffix}`;
+      }
+      let email = profile.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email) ? profile.email : `${provider}_${tail}@social.omp.kr`;
+      const emailHit = await env.DB.prepare('SELECT mb_id FROM members WHERE lower(mb_email) = ?').bind(email.toLowerCase()).first();
+      if (emailHit && emailHit.mb_id !== mbId) {
+        mbId = emailHit.mb_id; // 이메일이 이미 다른 계정에 있으면 그 계정에 연결
+      } else {
+        const cleanName = String(profile.name || cleanNick || nick).replace(/[\u0000-\u001f<>]/g, '').trim();
+        const name = cleanName.length >= 2 ? cleanName.slice(0, 30) : nick.slice(0, 30);
+        const pwHash = await hashPassword(generateSessionToken()); // 소셜 전용: 아무도 모르는 임의 비밀번호 해시
+        await env.DB.batch([
+          env.DB.prepare("INSERT INTO members (mb_id, mb_password, mb_name, mb_nick, mb_email, mb_level, mb_point, mb_status) VALUES (?, ?, ?, ?, ?, 1, ?, 'active')").bind(mbId, pwHash, name, nick, email.toLowerCase(), POINT_REGISTER),
+          env.DB.prepare('INSERT INTO point_logs (mb_id, po_point, po_content) VALUES (?, ?, ?)').bind(mbId, POINT_REGISTER, `회원가입 축하 포인트 (${OAUTH_LABELS[provider] || provider} 소셜 로그인)`),
+        ]);
+        await logAudit(env, mbId, 'oauth_register', `${provider} 소셜 자동 회원가입`);
+      }
+    }
+    await env.DB.prepare('INSERT OR IGNORE INTO member_oauth (provider, provider_uid, mb_id, email, nick) VALUES (?, ?, ?, ?, ?)')
+      .bind(provider, String(profile.uid), mbId, String(profile.email || ''), String(profile.nick || '')).run();
+  }
+  const member = await env.DB.prepare('SELECT mb_id, mb_name, mb_nick, mb_email, mb_level, mb_point, mb_status, mb_icon FROM members WHERE mb_id = ?').bind(mbId).first();
+  if (!member) throw new Error('member_missing');
+  if (member.mb_status !== 'active') throw new Error('inactive');
+  try {
+    await env.DB.prepare("UPDATE member_oauth SET last_login_at = datetime('now'), email = ?, nick = ? WHERE provider = ? AND provider_uid = ?")
+      .bind(String(profile.email || ''), String(profile.nick || ''), provider, String(profile.uid)).run();
+  } catch (e) {}
+  return member;
 }
 
 async function handleLogout(request, env) {
@@ -1129,13 +1464,15 @@ function pickDailyHeroes(candidates, dateKey, count = HERO_COUNT) {
 }
 
 async function handleHome(env) {
-  const [heroPoolRes, artistsRes, popularRes, retroRes, danceRes, globalRes, top10Res, latestRes, recentCommentsRes] = await Promise.all([
+  // v5.0(지시): 홈 "댄스스포츠 연습곡" 섹션 → "🎬 영화음악 · 명작 OST" 섹션으로 교체(댄스 곡 데이터는 그대로 유지)
+  const [heroPoolRes, artistsRes, popularRes, retroRes, movieOstRes, globalRes, top10Res, latestRes, recentCommentsRes] = await Promise.all([
     // 오늘의 추천 명곡 후보: 활성·발행된 단곡(content_type='song' 또는 NULL) + 유효한 YouTube ID + 1h+ 논스톱 모음 제외
     env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND (p.content_type='song' OR p.content_type IS NULL) AND ${SINGLE_SQL} AND p.wr_youtube_id IS NOT NULL AND TRIM(p.wr_youtube_id) != '' ORDER BY p.wr_id ASC`).all(),
     env.DB.prepare('SELECT * FROM artists ORDER BY popularity DESC LIMIT 12').all(),
     env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' ORDER BY p.wr_hit DESC LIMIT 10`).all(),
     env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.era_decade IN ('1970s','1980s','1990s') ORDER BY p.wr_hit DESC LIMIT 10`).all(),
-    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND (p.tags LIKE '%댄스스포츠%' OR p.tags LIKE '%왈츠%' OR p.tags LIKE '%룸바%' OR p.tags LIKE '%지터벅%') ORDER BY p.wr_hit DESC LIMIT 10`).all(),
+    // 영화음악 · 명작 OST: Soundtrack / Instrumental 장르 단곡 + 영화 OST 관련 단곡(태그·제목에 OST/사운드트랙/영화음악/Soundtrack) — 논스톱 모음 제외
+    env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND ${SINGLE_SQL} AND (p.ca_name = 'Soundtrack / Instrumental' OR p.ca_name LIKE 'Soundtrack%' OR p.ca_name LIKE '%OST%' OR p.ca_name LIKE '%사운드트랙%' OR p.ca_name LIKE '%영화음악%' OR p.tags LIKE '%OST%' OR p.tags LIKE '%사운드트랙%' OR p.tags LIKE '%영화음악%' OR p.tags LIKE '%영화 OST%' OR p.wr_subject LIKE '%OST%' OR p.wr_subject LIKE '%사운드트랙%' OR p.wr_subject LIKE '%Soundtrack%') ORDER BY CASE WHEN p.ca_name = 'Soundtrack / Instrumental' OR p.ca_name LIKE 'Soundtrack%' THEN 0 ELSE 1 END, p.wr_hit DESC LIMIT 12`).all(),
     env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.country != 'KR' ORDER BY p.wr_hit DESC LIMIT 10`).all(),
     env.DB.prepare(`SELECT wr_id, wr_subject, wr_artist, wr_hit, wr_youtube_id FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' ORDER BY wr_hit DESC LIMIT 10`).all(),
     env.DB.prepare(`SELECT wr_id, wr_subject, wr_artist, ca_name, created_at FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' ORDER BY wr_id DESC LIMIT 8`).all(),
@@ -1156,7 +1493,9 @@ async function handleHome(env) {
     shelves: {
       popular: popularRes.results || [],
       retro: retroRes.results || [],
-      dance: danceRes.results || [],
+      movie_ost: movieOstRes.results || [],
+      // 하위 호환: 기존 클라이언트가 참조해도 깨지지 않도록 같은 목록을 dance 키에도 담아 둔다(화면에는 movie_ost 사용)
+      dance: movieOstRes.results || [],
       global: globalRes.results || [],
     },
     mixes: (await env.DB.prepare(`SELECT ${SONG_COLS} FROM posts p WHERE p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND p.content_type='mix' ORDER BY p.wr_hit DESC LIMIT 5`).all()).results || [],
@@ -1856,7 +2195,21 @@ async function loadSettingsMap(env) {
 
 async function handlePublicSettings(env) {
   const s = await loadSettingsMap(env);
-  return json({ settings: s });
+  // v5.0: 소셜 로그인 사용 가능 여부 · Turnstile 사이트 키 · 카카오 공유 JS 키(공개 키만)
+  const oauth = {};
+  for (const p of OAUTH_PROVIDERS) oauth[p] = isOAuthConfigured(env, p);
+  const turnstileSiteKey = String(env.TURNSTILE_SITE_KEY || '').trim() && String(env.TURNSTILE_SECRET_KEY || '').trim() ? String(env.TURNSTILE_SITE_KEY).trim() : '';
+  const kakaoRaw = String(env.KAKAO_JS_KEY || '').trim();
+  const kakaoJsKey = /^[0-9a-f]{32}$/i.test(kakaoRaw) ? kakaoRaw : '';
+  return json({
+    settings: s,
+    auth: {
+      oauth,
+      turnstile_site_key: turnstileSiteKey,
+      kakao_js_key: kakaoJsKey,
+      oauth_not_configured_message: OAUTH_NOT_CONFIGURED_MSG,
+    },
+  });
 }
 
 async function handleRadioQueue(request, env, url) {
