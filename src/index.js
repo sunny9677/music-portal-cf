@@ -1312,7 +1312,7 @@ async function handleListPosts(request, env, url) {
 
   const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM posts p WHERE ${where}`).bind(...params).first();
   const { results: posts } = await env.DB
-    .prepare(`SELECT ${SONG_COLS}, m.mb_nick, m.mb_icon, m.mb_level FROM posts p LEFT JOIN members m ON p.mb_id=m.mb_id WHERE ${where} ORDER BY p.wr_id DESC LIMIT ? OFFSET ?`)
+    .prepare(`SELECT ${SONG_COLS}, p.mb_id, m.mb_nick, m.mb_icon, m.mb_level FROM posts p LEFT JOIN members m ON p.mb_id=m.mb_id WHERE ${where} ORDER BY p.wr_id DESC LIMIT ? OFFSET ?`)
     .bind(...params, limit, offset)
     .all();
 
