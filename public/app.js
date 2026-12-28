@@ -51,6 +51,8 @@ const state = {
   settings: {},
   rankTab: 'top10',
   adminTab: 'dashboard',
+  blocked: new Set(),
+  chatPoll: null,
   radio: {
     open: false,
     collapsed: false,
@@ -84,6 +86,41 @@ function esc(str) {
 function validYtId(id) { return /^[a-zA-Z0-9_-]{11}$/.test(String(id || '')); }
 function ytThumb(id) { return validYtId(id) ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : ''; }
 function setVisible(el, show) { if (!el) return; el.hidden = !show; el.classList.toggle('hidden', !show); }
+
+// =====================================================================
+// v4.9: 회원 아이콘 16종 · 레벨 배지 · 회원 이름 트리거(팝업 메뉴)
+// =====================================================================
+const MEMBER_ICONS = [
+  { key: 'music', emoji: '🎵', label: '음표' }, { key: 'headphones', emoji: '🎧', label: '헤드폰' },
+  { key: 'vinyl', emoji: '💿', label: 'LP판' }, { key: 'mic', emoji: '🎤', label: '마이크' },
+  { key: 'guitar', emoji: '🎸', label: '기타' }, { key: 'piano', emoji: '🎹', label: '피아노' },
+  { key: 'melody', emoji: '🎶', label: '멜로디' }, { key: 'star', emoji: '⭐', label: '스타' },
+  { key: 'cat', emoji: '🐱', label: '고양이' }, { key: 'dog', emoji: '🐶', label: '강아지' },
+  { key: 'coffee', emoji: '☕', label: '커피' }, { key: 'moon', emoji: '🌙', label: '달' },
+  { key: 'drum', emoji: '🥁', label: '드럼' }, { key: 'saxophone', emoji: '🎷', label: '색소폰' },
+  { key: 'cassette', emoji: '📼', label: '카세트' }, { key: 'fire', emoji: '🔥', label: '열정' },
+];
+const ICON_EMOJI = Object.fromEntries(MEMBER_ICONS.map((i) => [i.key, i.emoji]));
+function iconEmoji(key) { return ICON_EMOJI[key] || '🎵'; }
+function iconHtml(key, extraClass = '') { return `<span class="mb-icon ${extraClass}" aria-hidden="true">${iconEmoji(key)}</span>`; }
+function badgeHtml(level) {
+  const lv = Number(level) || 1;
+  if (lv >= 10) return `<span class="mb-badge mb-badge-staff" title="운영진 (레벨 ${lv})">S</span>`;
+  return `<span class="mb-badge mb-badge-lv" title="레벨 ${lv}">${Math.max(1, Math.min(9, lv))}</span>`;
+}
+function memberTriggerHtml(m, opts = {}) {
+  const mbId = m?.mb_id || '';
+  const nick = m?.mb_nick || opts.fallback || '회원';
+  const tag = opts.as === 'span' ? 'span' : 'button';
+  const typeAttr = tag === 'button' ? ' type="button"' : ' role="button" tabindex="0"';
+  return `<${tag}${typeAttr} class="mb-name-trigger" data-member-trigger data-mb-id="${esc(mbId)}" data-mb-nick="${esc(nick)}" data-mb-icon="${esc(m?.mb_icon || '')}" data-mb-level="${Number(m?.mb_level) || 1}" title="회원 메뉴 열기">${iconHtml(m?.mb_icon)}<span class="mb-name-text">${esc(nick)}</span>${badgeHtml(m?.mb_level)}</${tag}>`;
+}
+let blockedIdsPromise = null;
+async function loadBlockedIds() {
+  if (!state.user) { state.blocked = new Set(); return state.blocked; }
+  try { const d = await api('/api/me/blocks'); state.blocked = new Set((d.blocks || []).map((b) => b.mb_id)); } catch { state.blocked = state.blocked || new Set(); }
+  return state.blocked;
+}
 
 function toast(msg) {
   const el = $('#toast'); el.textContent = msg; setVisible(el, true);
@@ -120,6 +157,8 @@ function updateNavAuth() {
 function navigate(path) {
   $('#headerUserMenu')?.classList.remove('open');
   resetHeaderHiddenClass();
+  hideMemberPopup();
+  cleanupChatPoll();
   if (location.pathname + location.search !== path) history.pushState({}, '', path);
   renderRoute();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -942,7 +981,7 @@ async function renderHome() {
 
 function renderRankItems(ranking, tab) {
   if (tab === 'latest') return (ranking.latest || []).map((p, i) => `<li class="rank-item"><span class="rank-num">${i + 1}</span><a class="rank-info" href="/song/${p.wr_id}" data-link="/song/${p.wr_id}"><span class="rank-title">${esc(p.wr_subject)}</span><span class="rank-sub">${esc(p.wr_artist || p.ca_name)}</span></a></li>`).join('');
-  if (tab === 'comments') return (ranking.comments || []).map((c) => `<li class="rank-item"><a class="rank-info" href="/song/${c.wr_id}" data-link="/song/${c.wr_id}"><span class="rank-title">${esc(c.co_content)}</span><span class="rank-sub">${esc(c.mb_nick || '회원')} · ${esc(c.wr_subject)}</span></a></li>`).join('');
+  if (tab === 'comments') return (ranking.comments || []).map((c) => `<li class="rank-item"><a class="rank-info" href="/song/${c.wr_id}" data-link="/song/${c.wr_id}"><span class="rank-title">${esc(c.co_content)}</span><span class="rank-sub">${c.mb_id ? memberTriggerHtml({ mb_id: c.mb_id, mb_nick: c.mb_nick, mb_icon: c.mb_icon, mb_level: c.mb_level || 1 }, { as: 'span' }) : esc(c.mb_nick || '회원')} · ${esc(c.wr_subject)}</span></a></li>`).join('');
   return (ranking.top10 || []).map((p, i) => `<li class="rank-item"><span class="rank-num">${i + 1}</span><a class="rank-info" href="/song/${p.wr_id}" data-link="/song/${p.wr_id}"><span class="rank-title">${esc(p.wr_subject)}</span><span class="rank-sub">${esc(p.wr_artist)} · ${p.wr_hit}</span></a></li>`).join('');
 }
 
@@ -957,7 +996,7 @@ function renderBoardBySkin(skin, posts) {
   if (skin === 'webzine') return `<div>${posts.map((p) => `<article class="skin-webzine-item">${validYtId(p.wr_youtube_id) ? `<img src="${ytThumb(p.wr_youtube_id)}" alt="${esc(p.wr_subject)}" loading="lazy" />` : `<div class="era-year-badge"><strong>${esc(p.ca_name.slice(0,2))}</strong><span>${esc(String(p.created_at).slice(0,10))}</span></div>`}<div><span class="pill">${esc(p.ca_name)}</span><h3 style="margin:6px 0"><a href="/song/${p.wr_id}" data-link="/song/${p.wr_id}">${esc(p.wr_subject)}</a></h3><p style="margin:0; font-size:13.5px; color:var(--muted);">${esc((p.story_text || p.wr_content || '').slice(0, 140))}</p></div></article>`).join('')}</div>`;
   if (skin === 'timeline') return `<div class="skin-timeline">${posts.map((p) => `<div class="skin-timeline-item"><span class="pill">${esc(p.release_year || String(p.created_at).slice(0, 10))}</span><h3 style="margin:5px 0"><a href="/song/${p.wr_id}" data-link="/song/${p.wr_id}">${esc(p.wr_subject)}</a></h3><p style="margin:0; font-size:13.5px; color:var(--muted);">${esc((p.story_text || p.wr_content || '').slice(0, 140))}</p></div>`).join('')}</div>`;
   // v4.8: 모바일(≤640px)에서는 .board-table 이 카드형 목록으로 바뀐다 — 셀마다 data-label 로 항목명 표시
-  return `<div class="table-scroll"><table class="data-table board-table"><thead><tr><th>분류</th><th>제목</th><th>작성자</th><th>조회</th><th>등록일</th></tr></thead><tbody>${posts.map((p) => `<tr><td data-label="분류"><span class="pill">${esc(p.ca_name)}</span></td><td data-label="제목"><a href="/song/${p.wr_id}" data-link="/song/${p.wr_id}"><strong>${esc(p.wr_subject)}</strong></a></td><td data-label="작성자">${esc(p.mb_nick || '에디터')}</td><td data-label="조회">${p.wr_hit}</td><td data-label="등록일">${String(p.created_at).slice(0, 10)}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-scroll"><table class="data-table board-table"><thead><tr><th>분류</th><th>제목</th><th>작성자</th><th>조회</th><th>등록일</th></tr></thead><tbody>${posts.map((p) => `<tr><td data-label="분류"><span class="pill">${esc(p.ca_name)}</span></td><td data-label="제목"><a href="/song/${p.wr_id}" data-link="/song/${p.wr_id}"><strong>${esc(p.wr_subject)}</strong></a></td><td data-label="작성자">${p.mb_id ? memberTriggerHtml({ mb_id: p.mb_id, mb_nick: p.mb_nick, mb_icon: p.mb_icon, mb_level: p.mb_level || 1 }) : esc(p.mb_nick || '에디터')}</td><td data-label="조회">${p.wr_hit}</td><td data-label="등록일">${String(p.created_at).slice(0, 10)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 async function renderBoard(boTable) {
@@ -1040,10 +1079,219 @@ async function renderMyMusic(params) {
 }
 
 function renderLogin() {
-  // v4.8: 로그인·회원가입 <input> 7개에 name · autocomplete · placeholder 추가 (비밀번호 관리자·접근성)
-  root().innerHTML = `<div class="two-col"><div class="panel"><h2>로그인</h2><form id="loginForm" class="stack-form"><label>아이디 <input id="loginId" name="mb_id" autocomplete="username" placeholder="아이디를 입력하세요" required/></label><label>비밀번호 <input id="loginPw" name="mb_password" type="password" autocomplete="current-password" placeholder="비밀번호를 입력하세요" required/></label><button class="btn btn-accent">로그인</button></form></div><div class="panel"><h2>회원가입 (+100P)</h2><form id="regForm" class="stack-form"><label>아이디 <input id="regId" name="reg_id" autocomplete="username" placeholder="영문·숫자 아이디" required/></label><label>비밀번호 (8자 이상) <input id="regPw" name="reg_password" type="password" autocomplete="new-password" minlength="8" placeholder="8자 이상 비밀번호" required/></label><label>이름 <input id="regName" name="reg_name" autocomplete="name" placeholder="이름" required/></label><label>닉네임 <input id="regNick" name="reg_nick" autocomplete="nickname" placeholder="사이트에서 보여질 닉네임" required/></label><label>이메일 <input id="regEmail" name="reg_email" type="email" autocomplete="email" placeholder="name@example.com" required/></label><button class="btn btn-primary">가입하기</button></form></div></div>`;
-  $('#loginForm').addEventListener('submit', async (e) => { e.preventDefault(); try { const d = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ mb_id: $('#loginId').value.trim(), mb_password: $('#loginPw').value }) }); state.user = d.user; updateNavAuth(); toast('환영합니다!'); navigate('/'); } catch (err) { toast(err.message); } });
+  // v4.9: 로그인/회원가입 + 아이디 찾기 · 비밀번호 찾기 (로그인 폼 바로 아래)
+  root().innerHTML = `<div class="two-col"><div class="panel"><h2>로그인</h2><form id="loginForm" class="stack-form"><label>아이디 <input id="loginId" name="mb_id" autocomplete="username" placeholder="아이디를 입력하세요" required/></label><label>비밀번호 <input id="loginPw" name="mb_password" type="password" autocomplete="current-password" placeholder="비밀번호를 입력하세요" required/></label><button class="btn btn-accent">로그인</button></form>
+    <div class="auth-links"><button type="button" class="auth-link-btn" data-auth-view="find-id">아이디 찾기</button><span class="auth-sep">·</span><button type="button" class="auth-link-btn" data-auth-view="request-reset">비밀번호 찾기</button></div>
+    <div id="authHelper" class="auth-helper"></div></div><div class="panel"><h2>회원가입 (+100P)</h2><form id="regForm" class="stack-form"><label>아이디 <input id="regId" name="reg_id" autocomplete="username" placeholder="영문·숫자 아이디" required/></label><label>비밀번호 (8자 이상) <input id="regPw" name="reg_password" type="password" autocomplete="new-password" minlength="8" placeholder="8자 이상 비밀번호" required/></label><label>이름 <input id="regName" name="reg_name" autocomplete="name" placeholder="이름" required/></label><label>닉네임 <input id="regNick" name="reg_nick" autocomplete="nickname" placeholder="사이트에서 보여질 닉네임" required/></label><label>이메일 <input id="regEmail" name="reg_email" type="email" autocomplete="email" placeholder="name@example.com" required/></label><button class="btn btn-primary">가입하기</button></form></div></div>`;
+  $('#loginForm').addEventListener('submit', async (e) => { e.preventDefault(); try { const d = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ mb_id: $('#loginId').value.trim(), mb_password: $('#loginPw').value }) }); state.user = d.user; updateNavAuth(); toast(d.daily_attendance ? `환영합니다! 출석 체크 +${d.daily_attendance}P` : '환영합니다!'); navigate('/'); } catch (err) { toast(err.message); const h = $('#authHelper'); if (h) h.innerHTML = `<div class="notice-box">${esc(err.message)}${/잠겼/.test(err.message) ? '<br/><button type="button" class="auth-link-btn" data-auth-view="request-reset">비밀번호 찾기</button>' : ''}</div>`; } });
   $('#regForm').addEventListener('submit', async (e) => { e.preventDefault(); try { const d = await api('/api/auth/register', { method: 'POST', body: JSON.stringify({ mb_id: $('#regId').value.trim(), mb_password: $('#regPw').value, mb_name: $('#regName').value.trim(), mb_nick: $('#regNick').value.trim(), mb_email: $('#regEmail').value.trim() }) }); state.user = d.user; updateNavAuth(); toast('가입 완료 (+100P)'); navigate('/'); } catch (err) { toast(err.message); } });
+  root().querySelectorAll('[data-auth-view]').forEach((b) => b.addEventListener('click', () => renderAuthHelper(b.dataset.authView)));
+}
+
+function renderAuthHelper(view) {
+  const box = $('#authHelper');
+  if (!box) return;
+  root().querySelectorAll('[data-auth-view]').forEach((b) => b.classList.toggle('active', b.dataset.authView === view));
+  if (view === 'find-id') {
+    box.innerHTML = `<div class="auth-helper-card"><h3>아이디 찾기</h3><p class="auth-desc">가입할 때 등록한 이메일(과 닉네임)으로 아이디 앞자리만 안내합니다.</p><form id="findIdForm" class="stack-form"><label>이메일 <input id="findEmail" name="find_email" type="email" autocomplete="email" placeholder="가입 시 등록한 이메일" required/></label><label>닉네임 (선택) <input id="findNick" name="find_nick" autocomplete="nickname" placeholder="기억나면 입력"/></label><button class="btn btn-accent" type="submit">아이디 찾기</button></form><div id="findIdResult"></div></div>`;
+    $('#findIdForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = $('#findIdResult'); res.textContent = '확인 중...';
+      try { const d = await api('/api/auth/find-id', { method: 'POST', body: JSON.stringify({ email: $('#findEmail').value.trim(), mb_nick: $('#findNick').value.trim() }) }); res.innerHTML = `<div class="notice-box">${esc(d.message)}</div>`; } catch (err) { res.innerHTML = `<div class="notice-box">${esc(err.message)}</div>`; }
+    });
+    return;
+  }
+  if (view === 'request-reset') {
+    box.innerHTML = `<div class="auth-helper-card"><h3>비밀번호 찾기</h3><p class="auth-desc">가입한 이메일로 30분 동안 1회만 사용할 수 있는 재설정 링크를 보내드립니다.</p><form id="reqResetForm" class="stack-form"><label>이메일 <input id="resetEmail" name="reset_email" type="email" autocomplete="email" placeholder="가입 시 등록한 이메일" required/></label><button class="btn btn-accent" type="submit">재설정 링크 받기</button></form><div id="reqResetResult"></div></div>`;
+    $('#reqResetForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = $('#reqResetResult'); res.textContent = '요청 중...';
+      try {
+        const d = await api('/api/auth/request-reset', { method: 'POST', body: JSON.stringify({ email: $('#resetEmail').value.trim() }) });
+        res.innerHTML = `<div class="notice-box">${esc(d.message)}${d.email_configured === false ? '<br/><a class="auth-link-btn" href="/contact" data-link="/contact">문의하기로 관리자에게 요청 →</a>' : ''}</div>`;
+      } catch (err) { res.innerHTML = `<div class="notice-box">${esc(err.message)}</div>`; }
+    });
+    return;
+  }
+  box.innerHTML = '';
+}
+
+function renderResetPassword(params) {
+  const token = (params.get('token') || '').trim();
+  if (!token) {
+    root().innerHTML = `<div class="panel detail-layout"><h2>비밀번호 재설정</h2><div class="notice-box">재설정 링크가 올바르지 않습니다. <a class="auth-link-btn" href="/login" data-link="/login">로그인</a>에서 ‘비밀번호 찾기’를 다시 요청해 주세요.</div></div>`;
+    return;
+  }
+  root().innerHTML = `<div class="panel detail-layout" style="max-width:520px;"><h2>비밀번호 재설정</h2><p class="auth-desc">새 비밀번호를 입력해 주세요. 링크는 30분 동안 1회만 사용할 수 있습니다.</p>
+    <form id="resetPwForm" class="stack-form"><label>새 비밀번호 (8자 이상) <input id="resetNewPw" name="new_password" type="password" autocomplete="new-password" minlength="8" placeholder="새 비밀번호 8자 이상" required/></label><label>새 비밀번호 확인 <input id="resetNewPw2" name="new_password_confirm" type="password" autocomplete="new-password" minlength="8" placeholder="한 번 더 입력" required/></label><button class="btn btn-accent" type="submit">비밀번호 재설정</button></form><div id="resetPwResult"></div></div>`;
+  $('#resetPwForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pw = $('#resetNewPw').value; const pw2 = $('#resetNewPw2').value;
+    const res = $('#resetPwResult');
+    if (pw !== pw2) { res.innerHTML = '<div class="notice-box">두 비밀번호가 서로 다릅니다.</div>'; return; }
+    res.textContent = '처리 중...';
+    try {
+      const d = await api('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, new_password: pw }) });
+      res.innerHTML = `<div class="notice-box">${esc(d.message)}<br/><a class="btn btn-accent" href="/login" data-link="/login">로그인하러 가기</a></div>`;
+      $('#resetPwForm').reset();
+      state.user = null; updateNavAuth();
+    } catch (err) { res.innerHTML = `<div class="notice-box">${esc(err.message)}</div>`; }
+  });
+}
+
+// =====================================================================
+// v4.9: 회원 닉네임/아이콘 클릭 팝업 메뉴 (게시글보기 · 1:1채팅 · 쪽지 · 신고 · 차단)
+// =====================================================================
+function ensureMemberUi() {
+  if ($('#memberPopup')) return;
+  const pop = document.createElement('div');
+  pop.id = 'memberPopup'; pop.className = 'member-popup hidden'; pop.hidden = true; pop.setAttribute('role', 'menu');
+  document.body.appendChild(pop);
+  const modal = document.createElement('div');
+  modal.id = 'memberReportModal'; modal.className = 'modal-overlay hidden'; modal.hidden = true;
+  modal.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="mrTitle"><h3 id="mrTitle">프로필 신고하기</h3><p class="auth-desc" id="mrTarget"></p><form id="memberReportForm" class="stack-form"><label>신고 사유 <select id="mrReason"><option value="스팸·광고">스팸 · 광고</option><option value="욕설·비하">욕설 · 비하</option><option value="사칭·사기">사칭 · 사기</option><option value="불쾌한 행동">불쾌한 행동 · 괴롭힘</option><option value="기타">기타</option></select></label><label>상세 내용 (선택) <textarea id="mrDetail" rows="3" maxlength="500" placeholder="신고 내용을 적어 주세요"></textarea></label><div class="modal-actions"><button type="button" class="btn" id="mrCancel">취소</button><button type="submit" class="btn btn-danger">신고 접수</button></div></form></div>`;
+  document.body.appendChild(modal);
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeMemberReportModal(); });
+  $('#mrCancel').addEventListener('click', closeMemberReportModal);
+  $('#memberReportForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const targetId = modal.dataset.targetId;
+    try {
+      const r = await api(`/api/members/${encodeURIComponent(targetId)}/report`, { method: 'POST', body: JSON.stringify({ reason: $('#mrReason').value, detail: $('#mrDetail').value.trim() }) });
+      toast(r.duplicated ? '이미 신고 접수된 회원입니다.' : '신고가 접수되었습니다. 확인 후 조치하겠습니다.');
+      closeMemberReportModal();
+    } catch (err) { toast(err.message); }
+  });
+}
+
+function hideMemberPopup() {
+  const pop = $('#memberPopup');
+  if (pop) { pop.hidden = true; pop.classList.add('hidden'); pop.innerHTML = ''; }
+  state.popupTarget = null;
+}
+
+function closeMemberReportModal() {
+  const modal = $('#memberReportModal');
+  if (modal) { modal.hidden = true; modal.classList.add('hidden'); }
+}
+
+function openMemberReportModal(mbId, nick) {
+  ensureMemberUi();
+  const modal = $('#memberReportModal');
+  modal.dataset.targetId = mbId;
+  $('#mrTarget').textContent = `대상: ${nick} (@${mbId})`;
+  $('#mrDetail').value = '';
+  $('#mrReason').value = '스팸·광고';
+  modal.hidden = false; modal.classList.remove('hidden');
+  $('#mrDetail').focus();
+}
+
+async function toggleMemberBlock(mbId, nick, forceBlocked) {
+  if (!state.user) { toast('로그인 후 차단할 수 있습니다.'); navigate('/login'); return; }
+  try {
+    const willBlock = typeof forceBlocked === 'boolean' ? forceBlocked : !(state.blocked && state.blocked.has(mbId));
+    const r = await api(`/api/members/${encodeURIComponent(mbId)}/block`, { method: 'POST', body: JSON.stringify({ blocked: willBlock }) });
+    if (!state.blocked) state.blocked = new Set();
+    if (r.blocked) state.blocked.add(mbId); else state.blocked.delete(mbId);
+    toast(r.blocked ? `${nick}님을 차단했습니다.` : `${nick}님 차단을 해제했습니다.`);
+    hideMemberPopup();
+    renderRoute();
+  } catch (err) { toast(err.message); }
+}
+
+async function openMemberPopup(trigger) {
+  ensureMemberUi();
+  const mbId = trigger.dataset.mbId || '';
+  if (!mbId) return;
+  const nick = trigger.dataset.mbNick || mbId;
+  const icon = trigger.dataset.mbIcon || '';
+  const level = Number(trigger.dataset.mbLevel || 1);
+  if (state.popupTarget === mbId && !$('#memberPopup').hidden) { hideMemberPopup(); return; }
+  state.popupTarget = mbId;
+  // 차단 여부를 최신으로 맞춘다 (로그인 상태에서만)
+  if (state.user) { try { await loadBlockedIds(); } catch {} }
+  const isSelf = Boolean(state.user && state.user.mb_id === mbId);
+  const isBlocked = Boolean(state.blocked && state.blocked.has(mbId));
+  const pop = $('#memberPopup');
+  const item = (action, label, cls = '') => `<button type="button" class="mp-item ${cls}" role="menuitem" data-mp-action="${action}">${label}</button>`;
+  let items = item('posts', '게시글보기');
+  if (isSelf) {
+    items += item('account', '내 계정');
+  } else {
+    items += item('chat', '1:1 채팅');
+    items += item('memo', '쪽지보내기');
+    items += item('report', '프로필 신고하기', 'mp-item-danger');
+    items += item('block', isBlocked ? '차단 해제' : '차단하기', isBlocked ? '' : 'mp-item-danger');
+  }
+  pop.innerHTML = `<div class="mp-head">${iconHtml(icon, 'mb-icon-circle')}<div class="mp-head-main"><div class="mp-head-name"><strong>${esc(nick)}</strong>${badgeHtml(level)}</div><div class="mp-head-sub">@${esc(mbId)}</div></div></div><div class="mp-divider"></div><div class="mp-items">${items}</div>`;
+  pop.hidden = false; pop.classList.remove('hidden');
+  // 위치: 클릭한 이름에 붙는 둥근 카드 (화면 밖으로 나가지 않게 보정, 아래 공간 부족 시 위로)
+  const r = trigger.getBoundingClientRect();
+  const pw = pop.offsetWidth || 190; const ph = pop.offsetHeight || 220;
+  const vw = window.innerWidth; const vh = window.innerHeight;
+  let left = Math.min(r.left, vw - pw - 8); left = Math.max(8, left);
+  let top = r.bottom + 6;
+  if (top + ph > vh - 8) top = Math.max(8, r.top - ph - 6);
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+  pop.querySelectorAll('[data-mp-action]').forEach((btn) => btn.addEventListener('click', async (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const action = btn.dataset.mpAction;
+    hideMemberPopup();
+    if (action === 'posts') { navigate(`/member/${encodeURIComponent(mbId)}/posts`); return; }
+    if (action === 'account') { navigate('/account'); return; }
+    if (!state.user) { toast('로그인이 필요합니다.'); navigate('/login'); return; }
+    if (action === 'chat') { navigate(`/messages?tab=chat&to=${encodeURIComponent(mbId)}`); return; }
+    if (action === 'memo') { navigate(`/messages?compose=1&to=${encodeURIComponent(mbId)}`); return; }
+    if (action === 'report') { openMemberReportModal(mbId, nick); return; }
+    if (action === 'block') { await toggleMemberBlock(mbId, nick); }
+  }));
+}
+
+// 전역 위임: 회원 이름/아이콘 클릭 → 팝업, 바깥 클릭/Escape → 닫기
+document.addEventListener('click', (e) => {
+  const trig = e.target.closest && e.target.closest('[data-member-trigger]');
+  if (trig) { e.preventDefault(); e.stopPropagation(); openMemberPopup(trig); return; }
+  const pop = $('#memberPopup');
+  if (pop && !pop.hidden && !e.target.closest('#memberPopup')) hideMemberPopup();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { hideMemberPopup(); closeMemberReportModal(); }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.matches && e.target.matches('span[data-member-trigger]')) { e.preventDefault(); openMemberPopup(e.target); }
+});
+
+// =====================================================================
+// v4.9: 1:1 채팅 폴링 정리 (채팅 화면이 열려 있을 때만 폴링)
+// =====================================================================
+function cleanupChatPoll() {
+  if (state.chatPoll && state.chatPoll.timer) clearInterval(state.chatPoll.timer);
+  state.chatPoll = null;
+}
+
+// =====================================================================
+// v4.9: 회원 프로필 게시글 (/member/:mb_id/posts)
+// =====================================================================
+function fmtDateTime(s) { return String(s || '').replace('T', ' ').slice(0, 16); }
+
+async function renderMemberPosts(mbId, params) {
+  const tab = params && params.get && params.get('tab') === 'comments' ? 'comments' : 'posts';
+  const data = await api(`/api/members/${encodeURIComponent(mbId)}/posts`);
+  const m = data.member;
+  const isSelf = Boolean(state.user && state.user.mb_id === m.mb_id);
+  const head = `<div class="member-profile-head">${iconHtml(m.mb_icon, 'mb-icon-lg')}<div><div class="member-profile-name"><h2 style="margin:0; display:inline;">${esc(m.mb_nick)}</h2> ${badgeHtml(m.mb_level)} <small class="muted">@${esc(m.mb_id)}</small></div><div class="member-profile-sub">가입 ${String(m.created_at || '').slice(0, 10)} · 게시글 ${data.post_count} · 댓글 ${data.comment_count}${data.inactive ? ' · 비활성 계정' : ''}</div></div>${!isSelf ? `<div class="member-profile-actions">${state.user ? `<a class="btn btn-accent" href="/messages?tab=chat&to=${encodeURIComponent(m.mb_id)}" data-link="/messages?tab=chat&to=${encodeURIComponent(m.mb_id)}">💬 1:1 채팅</a><a class="btn" href="/messages?compose=1&to=${encodeURIComponent(m.mb_id)}" data-link="/messages?compose=1&to=${encodeURIComponent(m.mb_id)}">✉ 쪽지</a>` : ''}${state.user && data.is_blocked ? `<button type="button" class="btn" data-block-toggle="${esc(m.mb_id)}" data-block-nick="${esc(m.mb_nick)}">차단 해제</button>` : `<button type="button" class="btn btn-danger" data-block-toggle="${esc(m.mb_id)}" data-block-nick="${esc(m.mb_nick)}">차단하기</button>`}</div>` : ''}</div>`;
+  const tabs = `<div class="sub-tabs"><a class="tab-btn ${tab === 'posts' ? 'active' : ''}" href="/member/${encodeURIComponent(m.mb_id)}/posts" data-link="/member/${encodeURIComponent(m.mb_id)}/posts">게시글 (${data.post_count})</a><a class="tab-btn ${tab === 'comments' ? 'active' : ''}" href="/member/${encodeURIComponent(m.mb_id)}/posts?tab=comments" data-link="/member/${encodeURIComponent(m.mb_id)}/posts?tab=comments">댓글 (${data.comment_count})</a></div>`;
+  const postsHtml = (data.posts || []).length
+    ? `<div class="table-scroll"><table class="data-table board-table"><thead><tr><th>게시판</th><th>제목</th><th>조회</th><th>등록일</th></tr></thead><tbody>${data.posts.map((p) => `<tr><td data-label="게시판"><span class="pill">${esc(p.ca_name || p.bo_table)}</span></td><td data-label="제목"><a href="/song/${p.wr_id}" data-link="/song/${p.wr_id}"><strong>${esc(p.wr_subject)}</strong></a></td><td data-label="조회">${p.wr_hit}</td><td data-label="등록일">${String(p.created_at).slice(0, 10)}</td></tr>`).join('')}</tbody></table></div>`
+    : '<p class="muted">작성한 공개 게시글이 없습니다.</p>';
+  const cmtHtml = (data.comments || []).length
+    ? `<div class="table-scroll"><table class="data-table board-table"><thead><tr><th>댓글</th><th>글</th><th>일시</th></tr></thead><tbody>${data.comments.map((c) => `<tr><td data-label="댓글">${esc(c.co_content)}</td><td data-label="글"><a href="/song/${c.wr_id}" data-link="/song/${c.wr_id}">${esc(c.wr_subject)}</a></td><td data-label="일시">${String(c.created_at).slice(0, 10)}</td></tr>`).join('')}</tbody></table></div>`
+    : '<p class="muted">작성한 댓글이 없습니다.</p>';
+  const blockNotice = data.is_blocked ? `<div class="notice-box">🚫 이 회원을 차단한 상태입니다. 게시판 목록과 댓글에서 이 회원의 글이 숨겨집니다.</div>` : '';
+  root().innerHTML = `<div class="panel detail-layout"><div class="detail-top"><a href="/" data-link="/" class="btn">← 홈으로</a></div>${head}${blockNotice}${tabs}${tab === 'comments' ? cmtHtml : postsHtml}</div>`;
+  root().querySelectorAll('[data-block-toggle]').forEach((b) => b.addEventListener('click', () => {
+    const tgt = b.dataset.blockToggle; const nick = b.dataset.blockNick || tgt;
+    toggleMemberBlock(tgt, nick, !data.is_blocked);
+  }));
 }
 
 async function renderWrite(params) {
@@ -1431,8 +1679,19 @@ function updateNavAuth() {
   setVisible($('#navAdmin'), isAdmin);
   setVisible($('#navMessages'), loggedIn);
   setVisible($('#mobileMenuBtn'), loggedIn);
-  if (loggedIn) refreshUnreadBadge();
-  else { const b = $('#navMsgBadge'); if (b) setVisible(b, false); }
+  // v4.9: 헤더에 내 아이콘·닉네임·레벨 배지 표시
+  if (loggedIn) {
+    const acc = $('#navAccount');
+    if (acc) {
+      acc.innerHTML = `${iconHtml(state.user.mb_icon)}<span class="nav-user-nick">${esc(state.user.mb_nick || state.user.mb_id)}</span>${badgeHtml(state.user.mb_level)}`;
+      acc.title = `내 계정 (${state.user.mb_id})`;
+    }
+    refreshUnreadBadge();
+    loadBlockedIds();
+  } else {
+    const b = $('#navMsgBadge'); if (b) setVisible(b, false);
+    state.blocked = new Set();
+  }
 }
 
 async function refreshUnreadBadge() {
@@ -1441,8 +1700,9 @@ async function refreshUnreadBadge() {
     const d = await api('/api/messages/unread');
     const b = $('#navMsgBadge');
     if (!b) return;
-    b.textContent = String(d.count || 0);
-    setVisible(b, Number(d.count) > 0);
+    const total = Number(d.count || 0) + Number(d.chat_count || 0);
+    b.textContent = String(total);
+    setVisible(b, total > 0);
   } catch {}
 }
 
@@ -1530,6 +1790,7 @@ async function renderSearch(params) {
 
 async function renderMessages(params) {
   if (!state.user) { navigate('/login'); return; }
+  if (params.get('tab') === 'chat') { await renderChat(params); return; }
   const view = params.get('view');
   if (view) {
     const d = await api(`/api/messages/${encodeURIComponent(view)}`);
@@ -1589,10 +1850,120 @@ async function renderMessages(params) {
   const pages = Math.max(1, Math.ceil((data.total || 0) / (data.limit || 20)));
   root().innerHTML = `<div class="panel">
     <div class="panel-head"><h2>쪽지함 ${data.unread ? `<span class="pill pill-warn">안 읽은 쪽지 ${data.unread}</span>` : ''}</h2><a class="btn btn-accent" href="/messages?compose=1" data-link="/messages?compose=1">+ 쪽지 쓰기</a></div>
+    ${messagesTopTabs('inbox')}
     <div class="sub-tabs"><a class="tab-btn ${box === 'inbox' ? 'active' : ''}" href="/messages?box=inbox" data-link="/messages?box=inbox">받은 쪽지 (${box === 'inbox' ? data.total : ''})</a><a class="tab-btn ${box === 'sent' ? 'active' : ''}" href="/messages?box=sent" data-link="/messages?box=sent">보낸 쪽지</a></div>
     <div class="table-scroll"><table class="data-table"><thead><tr><th>${box === 'inbox' ? '보낸 사람' : '받는 사람'}</th><th>제목</th><th>일시</th></tr></thead><tbody>${items.map((m) => `<tr><td>${esc(box === 'inbox' ? (m.sender_nick || m.sender_id) : (m.receiver_nick || m.receiver_id))}</td><td><a href="/messages?view=${m.msg_id}" data-link="/messages?view=${m.msg_id}">${box === 'inbox' && !m.is_read ? '<span class="pill pill-warn">새 쪽지</span> ' : ''}${esc(m.msg_subject)}</a></td><td>${esc(String(m.created_at).slice(0, 16))}</td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--muted);">쪽지가 없습니다.</td></tr>'}</tbody></table></div>
     ${pages > 1 ? `<div class="tag-cloud" style="margin-top:10px;">${Array.from({ length: pages }, (_, i) => `<a class="idx-btn ${page === i + 1 ? 'active' : ''}" href="/messages?box=${box}&page=${i + 1}" data-link="/messages?box=${box}&page=${i + 1}">${i + 1}</a>`).join('')}</div>` : ''}
   </div>`;
+}
+
+// --- v4.9: 쪽지함 상단 탭 (받은 쪽지 / 1:1 채팅) -----------------------------
+function messagesTopTabs(active) {
+  return `<div class="sub-tabs msg-top-tabs"><a class="tab-btn ${active === 'inbox' ? 'active' : ''}" href="/messages?box=inbox" data-link="/messages?box=inbox">📩 쪽지함</a><a class="tab-btn ${active === 'chat' ? 'active' : ''}" href="/messages?tab=chat" data-link="/messages?tab=chat">💬 1:1 채팅</a></div>`;
+}
+
+function chatDateLabel(s) {
+  const str = String(s || '').slice(0, 16);
+  return str;
+}
+
+async function renderChat(params) {
+  cleanupChatPoll();
+  const to = (params.get('to') || '').trim();
+  const me = state.user.mb_id;
+  if (to && to !== me) {
+    // 대화 화면 — 이 화면이 열려 있는 동안만 가볍게 폴링
+    let data;
+    try { data = await api(`/api/chats/${encodeURIComponent(to)}/messages`); }
+    catch (err) { root().innerHTML = `<div class="panel detail-layout"><div class="notice-box">${esc(err.message)}</div><a class="btn" href="/messages?tab=chat" data-link="/messages?tab=chat">← 1:1 채팅 목록</a></div>`; return; }
+    const peer = data.peer;
+    const canSend = !data.blocked_by_me && !data.blocked_me;
+    const notice = data.blocked_by_me ? '차단한 회원과는 채팅할 수 없습니다. 차단을 해제하면 다시 대화할 수 있습니다.' : (data.blocked_me ? '메시지를 보낼 수 없는 회원입니다.' : '');
+    root().innerHTML = `<div class="panel detail-layout chat-panel">
+      <div class="chat-head">
+        <a class="btn" href="/messages?tab=chat" data-link="/messages?tab=chat">← 목록</a>
+        <div class="chat-peer">${iconHtml(peer.mb_icon)}<strong>${esc(peer.mb_nick)}</strong>${badgeHtml(peer.mb_level)}<small class="muted">@${esc(peer.mb_id)}</small></div>
+        <div class="chat-head-actions"><a class="btn" href="/messages?compose=1&to=${encodeURIComponent(peer.mb_id)}" data-link="/messages?compose=1&to=${encodeURIComponent(peer.mb_id)}">✉ 쪽지</a><a class="btn" href="/member/${encodeURIComponent(peer.mb_id)}/posts" data-link="/member/${encodeURIComponent(peer.mb_id)}/posts">게시글</a></div>
+      </div>
+      ${notice ? `<div class="notice-box">${esc(notice)}</div>` : ''}
+      <div id="chatMessages" class="chat-messages" aria-live="polite">${(data.messages || []).map(chatBubbleHtml).join('') || '<p class="muted chat-empty">첫 메시지를 보내 보세요.</p>'}</div>
+      <form id="chatForm" class="chat-form"><input id="chatInput" name="chat_message" autocomplete="off" maxlength="1000" placeholder="메시지를 입력하세요 (1~1000자)" ${canSend ? '' : 'disabled'}/><button type="submit" class="btn btn-accent" ${canSend ? '' : 'disabled'}>보내기</button></form>
+    </div>`;
+    const box = $('#chatMessages');
+    if (box) box.scrollTop = box.scrollHeight;
+    const msgs = data.messages || [];
+    let lastId = msgs.length ? msgs[msgs.length - 1].cm_id : 0;
+    const appendMsgs = (list) => {
+      const empty = box.querySelector('.chat-empty'); if (empty) empty.remove();
+      const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+      for (const m of list) { box.insertAdjacentHTML('beforeend', chatBubbleHtml(m)); }
+      if (stick) box.scrollTop = box.scrollHeight;
+    };
+    // 폴링: 채팅 화면이 떠 있는 동안 3초 간격으로 새 메시지만 확인
+    const timer = setInterval(async () => {
+      if (!document.body.contains(box)) { cleanupChatPoll(); return; }
+      try {
+        const d = await api(`/api/chats/${encodeURIComponent(to)}/messages?after=${lastId}`);
+        if (d.messages && d.messages.length) {
+          lastId = d.messages[d.messages.length - 1].cm_id;
+          appendMsgs(d.messages);
+          refreshUnreadBadge();
+        }
+      } catch {}
+    }, 3000);
+    state.chatPoll = { timer, peer: to };
+    $('#chatForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const inp = $('#chatInput'); const text = inp.value.trim(); if (!text) return;
+      inp.disabled = true;
+      try {
+        const r = await api(`/api/chats/${encodeURIComponent(to)}/messages`, { method: 'POST', body: JSON.stringify({ content: text }) });
+        appendMsgs([{ cm_id: r.cm_id, sender_id: me, content: text, created_at: r.created_at, mine: true }]);
+        lastId = Math.max(lastId, Number(r.cm_id || 0));
+        inp.value = '';
+      } catch (err) { toast(err.message); }
+      inp.disabled = false; inp.focus();
+    });
+    refreshUnreadBadge();
+    return;
+  }
+  // 대화 목록 + 새 대화 시작
+  const d = await api('/api/chats');
+  const chats = d.chats || [];
+  root().innerHTML = `<div class="panel detail-layout">
+    <div class="panel-head"><h2>1:1 채팅</h2></div>
+    ${messagesTopTabs('chat')}
+    <form id="chatStartForm" class="chat-start-form"><input id="chatStartId" name="chat_peer" autocomplete="off" placeholder="대화할 회원 아이디 또는 닉네임"/><button class="btn btn-accent" type="submit">대화 시작</button></form>
+    <div id="chatStartSuggest" class="tag-cloud" style="margin:-4px 0 10px;"></div>
+    <div class="chat-list">${chats.map((c) => `<a class="chat-row" href="/messages?tab=chat&to=${encodeURIComponent(c.peer_id)}" data-link="/messages?tab=chat&to=${encodeURIComponent(c.peer_id)}">
+      ${iconHtml(c.peer_icon)}<div class="chat-row-main"><div class="chat-row-top"><strong>${esc(c.peer_nick || c.peer_id)}</strong> ${badgeHtml(c.peer_level)}${Number(c.unread) > 0 ? `<span class="msg-badge">${c.unread}</span>` : ''}</div><div class="chat-row-preview">${esc(c.last_message || '대화를 시작해 보세요.')}</div></div><small class="chat-row-time">${chatDateLabel(c.last_message_at || '')}</small></a>`).join('') || '<p class="muted">아직 1:1 대화가 없습니다. 위에서 회원을 검색해 대화를 시작해 보세요.</p>'}</div>
+  </div>`;
+  const startForm = $('#chatStartForm');
+  const goStart = async (val) => {
+    const q = String(val || '').trim(); if (!q) return;
+    try {
+      const r = await api(`/api/members/search?q=${encodeURIComponent(q)}`);
+      const m = (r.members || []).find((x) => x.mb_id === q || x.mb_nick === q) || (r.members || [])[0];
+      if (!m) { toast('회원을 찾을 수 없습니다.'); return; }
+      if (m.mb_id === me) { toast('자기 자신과는 채팅할 수 없습니다.'); return; }
+      navigate(`/messages?tab=chat&to=${encodeURIComponent(m.mb_id)}`);
+    } catch (err) { toast(err.message); }
+  };
+  startForm.addEventListener('submit', (e) => { e.preventDefault(); goStart($('#chatStartId').value); });
+  let st;
+  $('#chatStartId').addEventListener('input', (e) => {
+    clearTimeout(st); const q = e.target.value.trim(); const sb = $('#chatStartSuggest');
+    if (!q) { sb.innerHTML = ''; return; }
+    st = setTimeout(async () => {
+      const r = await api(`/api/members/search?q=${encodeURIComponent(q)}`).catch(() => ({ members: [] }));
+      sb.innerHTML = (r.members || []).filter((m) => m.mb_id !== me).map((m) => `<button type="button" class="idx-btn" data-startchat="${esc(m.mb_id)}">${iconHtml(m.mb_icon)} ${esc(m.mb_nick)} (${esc(m.mb_id)})</button>`).join('');
+      sb.querySelectorAll('[data-startchat]').forEach((b) => b.addEventListener('click', () => navigate(`/messages?tab=chat&to=${encodeURIComponent(b.dataset.startchat)}`)));
+    }, 200);
+  });
+}
+
+function chatBubbleHtml(m) {
+  return `<div class="chat-bubble ${m.mine ? 'mine' : 'theirs'}"><div class="chat-bubble-text">${esc(m.content)}</div><div class="chat-bubble-time">${chatDateLabel(m.created_at)}</div></div>`;
 }
 
 // --- 곡/글 상세 (스크랩 · 신고 · 댓글 신고 추가) ---------------------------
@@ -1603,19 +1974,24 @@ async function renderSongDetail(wrId) {
   const canEdit = Boolean(state.user && (state.user.mb_id === p.mb_id || state.user.mb_level >= 10));
   const canReport = Boolean(state.user);
   const isArticle = p.bo_table !== 'music';
+  const isBlockedAuthor = Boolean(data.blocked_by_me && !canEdit);
+  const blkOpen = isBlockedAuthor ? `<div class="notice-box">🚫 차단한 회원의 글입니다. <button type="button" class="btn" data-block-toggle="${esc(p.mb_id)}" data-block-nick="${esc(p.mb_nick || p.mb_id)}">차단 해제</button></div><details class="blocked-box"><summary>차단한 회원의 글 — 눌러서 내용 보기</summary>` : '';
+  const blkClose = isBlockedAuthor ? '</details>' : '';
   const qLyrics = encodeURIComponent(`${p.wr_artist} ${p.wr_subject} 가사`); const qGenius = encodeURIComponent(`${p.wr_artist} ${p.wr_subject} lyrics`);
   root().innerHTML = `<div class="detail-layout"><div class="panel">
     <div class="detail-top"><a href="/" data-link="/" class="btn">← 홈으로</a><div class="detail-owner-actions">${canEdit ? `<a href="/write?edit=${p.wr_id}" data-link="/write?edit=${p.wr_id}" class="btn">수정</a><button type="button" id="btnDeletePost" class="btn btn-danger">삭제</button>` : ''}${canReport ? `<button type="button" id="btnReportPost" class="btn">🚨 신고</button>` : ''}</div></div>
     ${isArticle ? `<span class="pill">${esc(p.ca_name)}</span>` : `<a class="pill pill-link" href="/charts?tab=genre&filter=${encodeURIComponent(p.ca_name || '')}" data-link="/charts?tab=genre&filter=${encodeURIComponent(p.ca_name || '')}" title="${esc(p.ca_name)} 장르별 차트 보기">${esc(p.ca_name)}</a>`} ${p.content_type === 'mix' ? `<span class="pill pill-warn">논스톱 모음 ${p.duration_min ? `${p.duration_min}분` : '1h+'}</span>` : ''} ${p.era_decade ? `<a class="pill pill-link" href="/charts?tab=era&filter=${encodeURIComponent(p.era_decade)}" data-link="/charts?tab=era&filter=${encodeURIComponent(p.era_decade)}" title="${esc(p.era_decade)} 시대별 차트 보기">${esc(p.era_decade)}</a>` : ''}
     <h1 style="margin:8px 0 4px;">${esc(p.wr_subject)}</h1>
+    <div class="detail-author">작성자 ${memberTriggerHtml({ mb_id: p.mb_id, mb_nick: p.mb_nick || p.mb_id, mb_icon: p.mb_icon, mb_level: p.mb_level || 1 })}</div>
     <p style="margin:0 0 12px; color:var(--muted); font-size:14px;">${p.artist_slug ? `<a href="/artist/${esc(p.artist_slug)}" data-link="/artist/${esc(p.artist_slug)}"><strong>${esc(p.wr_artist)}</strong></a>` : `<strong>${esc(p.wr_artist || '-')}</strong>`} · 조회 ${p.wr_hit} · 좋아요 <span id="likeCount">${p.like_count || 0}</span></p>
+    ${blkOpen}
     <div class="${isArticle ? 'song-actions song-actions-article' : 'song-actions'}">${isArticle ? '' : `<button type="button" id="btnFavToggle" class="btn">${data.is_favorited ? '♥ 좋아한 음악 해제' : '♡ 좋아한 음악 담기'}</button>`}${validYtId(p.wr_youtube_id) ? `<button type="button" id="btnSendRadio" class="btn btn-accent">동라디오로 듣기</button>` : ''}<button type="button" id="btnScrapToggle" class="btn">${data.is_scrapped ? '📌 스크랩 해제' : '📌 스크랩'}</button>${state.user && state.user.mb_id !== p.mb_id ? `<a class="btn" href="/messages?compose=1&to=${encodeURIComponent(p.mb_id)}" data-link="/messages?compose=1&to=${encodeURIComponent(p.mb_id)}">✉ 작성자에게 쪽지</a>` : ''}</div>
     ${validYtId(p.wr_youtube_id) ? `<div class="video-wrap"><iframe src="https://www.youtube.com/embed/${p.wr_youtube_id}?rel=0" title="${esc(p.wr_subject)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>` : ''}
     <div class="story-box"><h3>${isArticle ? '본문' : '곡 이야기 · 배경 스토리'}</h3><p style="margin:0; white-space:pre-wrap;">${esc(p.story_text || p.wr_content || '등록된 내용이 없습니다.')}</p></div>
     ${p.listening_points ? `<div class="story-box"><h3>감상 포인트 · 추천 이유</h3><p style="margin:0; white-space:pre-wrap;">${esc(p.listening_points)}</p></div>` : ''}
-    ${isArticle ? '' : `<div class="story-box"><h3>가사 검색 외부 연결 (저작권 보호)</h3><div class="lyrics-links"><a class="ext-link" href="https://search.naver.com/search.naver?query=${qLyrics}" target="_blank" rel="noopener noreferrer">네이버 가사 검색 ↗</a><a class="ext-link" href="https://www.google.com/search?q=${qLyrics}" target="_blank" rel="noopener noreferrer">Google 가사 검색 ↗</a><a class="ext-link" href="https://genius.com/search?q=${qGenius}" target="_blank" rel="noopener noreferrer">Genius (해외 곡) ↗</a></div></div>`}
+    ${isArticle ? '' : `<div class="story-box"><h3>가사 검색 외부 연결 (저작권 보호)</h3><div class="lyrics-links"><a class="ext-link" href="https://search.naver.com/search.naver?query=${qLyrics}" target="_blank" rel="noopener noreferrer">네이버 가사 검색 ↗</a><a class="ext-link" href="https://www.google.com/search?q=${qLyrics}" target="_blank" rel="noopener noreferrer">Google 가사 검색 ↗</a><a class="ext-link" href="https://genius.com/search?q=${qGenius}" target="_blank" rel="noopener noreferrer">Genius (해외 곡) ↗</a></div></div>`}${blkClose}
   </div>
-  <div class="panel"><h2>댓글 (${data.comments.length})</h2>${data.comments.map((c) => { const canDel = Boolean(state.user && (state.user.mb_id === c.mb_id || state.user.mb_level >= 10)); return `<div class="comment-item"><div class="comment-head"><span><strong>${esc(c.mb_nick || c.mb_id)}</strong> · ${esc(c.created_at)}</span><span class="detail-owner-actions">${state.user && state.user.mb_id !== c.mb_id ? `<button type="button" class="btn" data-report-cmt="${c.co_id}">신고</button>` : ''}${canDel ? `<button type="button" class="btn btn-danger" data-del-cmt="${c.co_id}">삭제</button>` : ''}</span></div><div>${esc(c.co_content)}</div></div>`; }).join('') || '<p style="color:var(--muted);">첫 댓글을 남겨보세요.</p>'}<form id="commentForm" class="stack-form" style="margin-top:12px;"><textarea id="commentInput" rows="3" placeholder="로그인 후 댓글 작성 (+5P)"></textarea><button type="submit" class="btn btn-accent">댓글 등록</button></form></div>
+  <div class="panel"><h2>댓글 (${data.comments.length})</h2>${data.comments.map((c) => { const canDel = Boolean(state.user && (state.user.mb_id === c.mb_id || state.user.mb_level >= 10)); return `<div class="comment-item"><div class="comment-head"><span>${memberTriggerHtml({ mb_id: c.mb_id, mb_nick: c.mb_nick || c.mb_id, mb_icon: c.mb_icon, mb_level: c.mb_level || 1 })} · ${esc(c.created_at)}</span><span class="detail-owner-actions">${state.user && state.user.mb_id !== c.mb_id ? `<button type="button" class="btn" data-report-cmt="${c.co_id}">신고</button>` : ''}${canDel ? `<button type="button" class="btn btn-danger" data-del-cmt="${c.co_id}">삭제</button>` : ''}</span></div><div>${esc(c.co_content)}</div></div>`; }).join('') || '<p style="color:var(--muted);">첫 댓글을 남겨보세요.</p>'}<form id="commentForm" class="stack-form" style="margin-top:12px;"><textarea id="commentInput" rows="3" placeholder="로그인 후 댓글 작성 (+5P)"></textarea><button type="submit" class="btn btn-accent">댓글 등록</button></form></div>
   ${data.related?.length ? `<div class="panel"><h2>비슷한 추천 곡</h2><div class="card-grid">${data.related.map(songCardHtml).join('')}</div></div>` : ''}</div>`;
 
   $('#btnDeletePost')?.addEventListener('click', async () => { if (!confirm('삭제할까요?')) return; await api(`/api/posts/${p.wr_id}`, { method: 'DELETE' }); toast('삭제됨'); navigate('/'); });
@@ -1625,6 +2001,7 @@ async function renderSongDetail(wrId) {
   $('#btnReportPost')?.addEventListener('click', async () => { const reason = prompt('신고 사유를 적어 주세요 (예: 스팸, 잘못된 정보, 저작권 침해, 부적절한 내용)'); if (!reason || !reason.trim()) return; try { const r = await api('/api/reports', { method: 'POST', body: JSON.stringify({ target_type: 'post', target_id: p.wr_id, reason: reason.trim().slice(0, 60), detail: reason.trim() }) }); toast(r.duplicated ? '이미 신고 접수된 글입니다.' : '신고가 접수되었습니다. 확인 후 조치하겠습니다.'); } catch (err) { toast(err.message); } });
   root().querySelectorAll('[data-report-cmt]').forEach((b) => b.addEventListener('click', async () => { const reason = prompt('댓글 신고 사유를 적어 주세요'); if (!reason || !reason.trim()) return; try { const r = await api('/api/reports', { method: 'POST', body: JSON.stringify({ target_type: 'comment', target_id: Number(b.dataset.reportCmt), reason: reason.trim().slice(0, 60), detail: reason.trim() }) }); toast(r.duplicated ? '이미 신고 접수된 댓글입니다.' : '댓글 신고가 접수되었습니다.'); } catch (err) { toast(err.message); } }));
   root().querySelectorAll('[data-del-cmt]').forEach((b) => b.addEventListener('click', async () => { await api(`/api/comments/${b.dataset.delCmt}`, { method: 'DELETE' }); renderSongDetail(wrId); }));
+  root().querySelectorAll('[data-block-toggle]').forEach((b) => b.addEventListener('click', () => toggleMemberBlock(b.dataset.blockToggle, b.dataset.blockNick || b.dataset.blockToggle, false)));
   $('#commentForm').addEventListener('submit', async (e) => { e.preventDefault(); if (!state.user) { navigate('/login'); return; } const c = $('#commentInput').value.trim(); if (!c) return; try { await api(`/api/posts/${wrId}/comments`, { method: 'POST', body: JSON.stringify({ co_content: c }) }); toast('댓글 등록 (+5P)'); renderSongDetail(wrId); } catch (err) { toast(err.message); } });
 }
 
@@ -1642,11 +2019,45 @@ async function renderMyMusic(params) {
 
 async function renderAccount() {
   const d = await api('/api/auth/me'); if (!d.user) { navigate('/login'); return; } const u = d.user;
-  root().innerHTML = `<div class="two-col"><div class="panel"><h2>내 계정</h2><p><strong>${esc(u.mb_nick)}</strong> (${esc(u.mb_id)}) · Lv.${u.mb_level} · ${Number(u.mb_point).toLocaleString()} P</p>
-    <p style="display:flex; gap:6px; flex-wrap:wrap;"><a class="btn" href="/my-music" data-link="/my-music">내 음악</a><a class="btn" href="/messages" data-link="/messages">쪽지함</a><a class="btn" href="/my-music?tab=scraps" data-link="/my-music?tab=scraps">스크랩</a></p>
-    <h3>비밀번호 변경</h3><form id="pwForm" class="stack-form"><label>현재 비밀번호 <input id="curPw" type="password" required/></label><label>새 비밀번호 (8자 이상) <input id="newPw" type="password" minlength="8" required/></label><button class="btn btn-accent">변경</button></form></div>
-    <div class="panel"><h2>포인트 내역</h2><div class="table-scroll"><table class="data-table"><thead><tr><th>내역</th><th>포인트</th><th>일시</th></tr></thead><tbody>${(d.point_logs || []).map((l) => `<tr><td>${esc(l.po_content)}</td><td>${l.po_point > 0 ? '+' : ''}${l.po_point}</td><td>${String(l.created_at).slice(0, 10)}</td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--muted);">내역이 없습니다.</td></tr>'}</tbody></table></div></div></div>`;
+  const blk = await api('/api/me/blocks').catch(() => ({ blocks: [] }));
+  const blocks = blk.blocks || [];
+  const guide = d.points_guide || [];
+  const curIcon = u.mb_icon || '';
+  const iconBtns = MEMBER_ICONS.map((ic) => `<button type="button" class="icon-pick-btn ${curIcon === ic.key ? 'active' : ''}" data-pick-icon="${ic.key}" title="${esc(ic.label)}" aria-label="${esc(ic.label)}" aria-pressed="${curIcon === ic.key ? 'true' : 'false'}">${ic.emoji}<span>${esc(ic.label)}</span></button>`).join('');
+  const logRows = (d.point_logs || []).map((l) => `<tr><td>${esc(l.po_content)}</td><td class="pt-cell ${l.po_point > 0 ? 'pt-plus' : 'pt-minus'}">${l.po_point > 0 ? '+' : ''}${l.po_point}</td><td>${String(l.created_at).slice(0, 16)}</td></tr>`).join('');
+  root().innerHTML = `<div class="mypage-grid">
+    <div class="panel mypage-profile">
+      <h2>내 계정 (My Page)</h2>
+      <div class="mypage-me">${iconHtml(curIcon, 'mb-icon-lg')}<div><div class="mypage-me-name"><strong>${esc(u.mb_nick)}</strong> ${badgeHtml(u.mb_level)}</div><div class="muted">@${esc(u.mb_id)} · Lv.${u.mb_level} · <strong class="pt-total">${Number(u.mb_point).toLocaleString()} P</strong></div></div></div>
+      <p style="display:flex; gap:6px; flex-wrap:wrap;"><a class="btn" href="/member/${encodeURIComponent(u.mb_id)}/posts" data-link="/member/${encodeURIComponent(u.mb_id)}/posts">내 프로필·게시글</a><a class="btn" href="/my-music" data-link="/my-music">내 음악</a><a class="btn" href="/messages" data-link="/messages">쪽지함</a><a class="btn" href="/messages?tab=chat" data-link="/messages?tab=chat">1:1 채팅</a><a class="btn" href="/my-music?tab=scraps" data-link="/my-music?tab=scraps">스크랩</a></p>
+      <h3>회원 아이콘 선택</h3>
+      <p class="auth-desc">16종 아이콘 중 하나를 고르면 헤더·게시글·댓글·채팅 등 내 닉네임 옆에 표시됩니다.</p>
+      <div class="icon-picker" id="iconPicker">${iconBtns}</div>
+      <h3 style="margin-top:16px;">비밀번호 변경</h3>
+      <form id="pwForm" class="stack-form"><label>현재 비밀번호 <input id="curPw" name="current_password" type="password" autocomplete="current-password" required/></label><label>새 비밀번호 (8자 이상) <input id="newPw" name="new_password" type="password" autocomplete="new-password" minlength="8" required/></label><button class="btn btn-accent">변경</button></form>
+    </div>
+    <div class="panel mypage-side">
+      <h2>보유 포인트</h2>
+      <div class="points-hero"><strong>${Number(u.mb_point).toLocaleString()}</strong> <span>P</span></div>
+      <h3>포인트 적립 안내</h3>
+      <ul class="points-guide">${guide.map((g) => `<li><span>${esc(g.action)} <small class="muted">${esc(g.note || '')}</small></span><strong>+${g.point}P</strong></li>`).join('')}</ul>
+      <h3>포인트 내역</h3>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>내역</th><th>포인트</th><th>일시</th></tr></thead><tbody>${logRows || '<tr><td colspan="3" style="color:var(--muted);">내역이 없습니다.</td></tr>'}</tbody></table></div>
+      <h3 style="margin-top:16px;">차단한 회원 (${blocks.length})</h3>
+      <div class="block-list">${blocks.length ? blocks.map((b) => `<div class="block-row">${iconHtml(b.mb_icon)}<span><strong>${esc(b.mb_nick || b.mb_id)}</strong> <small class="muted">@${esc(b.mb_id)}</small></span><button type="button" class="btn" data-unblock="${esc(b.mb_id)}" data-nick="${esc(b.mb_nick || b.mb_id)}">차단 해제</button></div>`).join('') : '<p class="muted" style="font-size:12.5px;">차단한 회원이 없습니다. 회원 이름을 누르면 나오는 메뉴에서 차단할 수 있습니다.</p>'}</div>
+    </div></div>`;
   $('#pwForm').addEventListener('submit', async (e) => { e.preventDefault(); try { await api('/api/auth/password', { method: 'POST', body: JSON.stringify({ current_password: $('#curPw').value, new_password: $('#newPw').value }) }); toast('변경 완료'); $('#pwForm').reset(); } catch (err) { toast(err.message); } });
+  root().querySelectorAll('[data-pick-icon]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      const r = await api('/api/me/icon', { method: 'POST', body: JSON.stringify({ icon: b.dataset.pickIcon }) });
+      if (state.user) state.user.mb_icon = r.icon;
+      root().querySelectorAll('[data-pick-icon]').forEach((x) => { const on = x.dataset.pickIcon === r.icon; x.classList.toggle('active', on); x.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+      const me = root().querySelector('.mypage-me .mb-icon'); if (me) me.textContent = iconEmoji(r.icon);
+      updateNavAuth();
+      toast(`아이콘이 ${iconEmoji(r.icon)} 으로 변경되었습니다.`);
+    } catch (err) { toast(err.message); }
+  }));
+  root().querySelectorAll('[data-unblock]').forEach((b) => b.addEventListener('click', () => toggleMemberBlock(b.dataset.unblock, b.dataset.nick || b.dataset.unblock, false)));
 }
 
 // --- 정적 안내 페이지 (소개·개인정보·약관·문의 폼) --------------------------
@@ -1758,9 +2169,65 @@ async function renderAdmin(params) {
       const bn = $('#brandSiteName'); if (bn) bn.textContent = $('#stName').value; toast('환경설정 저장 완료');
     });
   } else if (tab === 'members') {
-    const { members } = await api('/api/admin/members');
-    main.innerHTML = `<h2>회원 관리</h2><p style="font-size:12px; color:var(--muted); margin-top:0;">레벨 1~10 · 포인트 직접 조정(차액은 포인트 내역에 기록) · 상태 정상/차단/탈퇴 · 관리자 메모</p><div class="table-scroll"><table class="data-table"><thead><tr><th>아이디</th><th>닉네임</th><th>레벨</th><th>포인트</th><th>상태</th><th>관리자 메모</th><th>저장</th></tr></thead><tbody>${members.map((m) => `<tr><td>${esc(m.mb_id)}</td><td>${esc(m.mb_nick)}</td><td><input type="number" min="1" max="10" style="width:54px" data-lv="${esc(m.mb_id)}" value="${m.mb_level}"/></td><td><input type="number" style="width:76px" data-pt="${esc(m.mb_id)}" value="${m.mb_point}"/></td><td><select data-st="${esc(m.mb_id)}"><option value="active" ${m.mb_status === 'active' ? 'selected' : ''}>정상</option><option value="suspended" ${m.mb_status === 'suspended' ? 'selected' : ''}>차단</option><option value="withdrawn" ${m.mb_status === 'withdrawn' ? 'selected' : ''}>탈퇴</option></select></td><td><input style="width:150px" data-memo="${esc(m.mb_id)}" value="${esc(m.admin_memo || '')}" placeholder="메모"/></td><td><button type="button" class="btn btn-accent" data-savemb="${esc(m.mb_id)}">저장</button></td></tr>`).join('')}</tbody></table></div>`;
-    main.querySelectorAll('[data-savemb]').forEach((b) => b.addEventListener('click', async () => { const id = b.dataset.savemb; await api(`/api/admin/members/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ mb_level: Number(main.querySelector(`[data-lv="${CSS.escape(id)}"]`).value), mb_point: Number(main.querySelector(`[data-pt="${CSS.escape(id)}"]`).value), mb_status: main.querySelector(`[data-st="${CSS.escape(id)}"]`).value, admin_memo: main.querySelector(`[data-memo="${CSS.escape(id)}"]`).value }) }); toast(`${id} 저장 완료`); }));
+    const q = (params.get('q') || '').trim();
+    const [{ members }, mrep] = await Promise.all([
+      api(`/api/admin/members${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+      api('/api/admin/member-reports').catch(() => ({ reports: [] })),
+    ]);
+    const reports = mrep.reports || [];
+    main.innerHTML = `<h2>회원 관리</h2>
+      <p style="font-size:12px; color:var(--muted); margin-top:0;">회원 검색 · 레벨/상태/메모 저장 · 포인트 +/- 조정(사유 기록) · 로그인 잠금 해제 · 1회용 비밀번호 재설정 링크 발급 · 회원 신고 처리</p>
+      <form id="admMbSearch" class="chat-start-form" style="margin-bottom:12px;"><input id="admMbQ" name="q" placeholder="아이디 · 닉네임 · 이름 · 이메일 검색" value="${esc(q)}"/><button class="btn btn-accent" type="submit">검색</button>${q ? `<a class="btn" href="/admin?tab=members" data-link="/admin?tab=members">전체</a>` : ''}</form>
+      <div id="adminResetOut" class="notice-box hidden" hidden></div>
+      <div class="table-scroll"><table class="data-table admin-members-table"><thead><tr><th>회원</th><th>레벨</th><th>포인트 / 증감</th><th>상태</th><th>글/댓글</th><th>잠금 · 최근 로그인</th><th>메모</th><th>작업</th></tr></thead><tbody>${members.map((m) => `<tr data-mb-row="${esc(m.mb_id)}">
+        <td data-label="회원"><div class="adm-mb-cell">${iconHtml(m.mb_icon)}<div><strong>${esc(m.mb_nick)}</strong> ${badgeHtml(m.mb_level)}<br/><small class="muted">${esc(m.mb_id)} · ${esc(m.mb_email)}</small></div></div></td>
+        <td data-label="레벨"><input type="number" min="1" max="10" style="width:54px" data-lv="${esc(m.mb_id)}" value="${m.mb_level}"/></td>
+        <td data-label="포인트"><strong>${Number(m.mb_point).toLocaleString()} P</strong><div class="adm-pt-row"><input type="number" style="width:64px" data-pdelta="${esc(m.mb_id)}" placeholder="±P"/><input style="width:96px" data-preason="${esc(m.mb_id)}" placeholder="사유"/><button type="button" class="btn" data-ptapply="${esc(m.mb_id)}">적용</button></div></td>
+        <td data-label="상태"><select data-st="${esc(m.mb_id)}"><option value="active" ${m.mb_status === 'active' ? 'selected' : ''}>정상</option><option value="suspended" ${m.mb_status === 'suspended' ? 'selected' : ''}>차단(정지)</option><option value="withdrawn" ${m.mb_status === 'withdrawn' ? 'selected' : ''}>탈퇴</option></select></td>
+        <td data-label="글/댓글">${m.post_count || 0} / ${m.comment_count || 0}</td>
+        <td data-label="잠금">${m.is_locked ? `<span class="pill pill-warn">잠김</span>` : (Number(m.fail_count) > 0 ? `<span class="pill">실패 ${m.fail_count}회</span>` : '—')}<br/><small class="muted">${m.mb_last_login ? esc(String(m.mb_last_login).slice(0, 16)) : '로그인 기록 없음'}</small>${(m.is_locked || Number(m.fail_count) > 0) ? `<br/><button type="button" class="btn" data-unlock="${esc(m.mb_id)}">🔓 잠금 해제</button>` : ''}</td>
+        <td data-label="메모"><input style="width:130px" data-memo="${esc(m.mb_id)}" value="${esc(m.admin_memo || '')}" placeholder="메모"/></td>
+        <td data-label="작업"><div class="adm-actions"><button type="button" class="btn btn-accent" data-savemb="${esc(m.mb_id)}">저장</button><button type="button" class="btn" data-resetlink="${esc(m.mb_id)}" data-nick="${esc(m.mb_nick)}">🔑 1회용 재설정 링크</button></div></td>
+      </tr>`).join('') || '<tr><td colspan="8" style="color:var(--muted);">검색 결과가 없습니다.</td></tr>'}</tbody></table></div>
+      <h3 style="margin-top:22px;">회원 신고 내역 (${reports.length}건)</h3>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>#</th><th>신고자 → 대상</th><th>사유 / 상세</th><th>일시</th><th>상태</th><th>처리</th></tr></thead><tbody>${reports.map((r) => `<tr><td>${r.mr_id}</td><td>${esc(r.reporter_nick || r.reporter_id)} → <strong>${esc(r.target_nick || r.target_id)}</strong> <small class="muted">@${esc(r.target_id)}${r.target_status === 'suspended' ? ' · 정지중' : ''}</small></td><td>${esc(r.reason)}${r.detail ? `<br/><small class="muted">${esc(r.detail)}</small>` : ''}</td><td>${esc(String(r.created_at).slice(0, 16))}</td><td><span class="pill ${r.status === 'pending' ? 'pill-warn' : ''}">${r.status === 'pending' ? '대기' : (r.status === 'resolved' ? '처리완료' : '기각')}</span></td><td>${r.status === 'pending' ? `<button type="button" class="btn btn-accent" data-mr="${r.mr_id}" data-val="resolved">처리완료</button> <button type="button" class="btn" data-mr="${r.mr_id}" data-val="rejected">기각</button>` : '—'}</td></tr>`).join('') || '<tr><td colspan="6" style="color:var(--muted);">접수된 회원 신고가 없습니다.</td></tr>'}</tbody></table></div>`;
+    $('#admMbSearch').addEventListener('submit', (e) => { e.preventDefault(); const v = $('#admMbQ').value.trim(); navigate(`/admin?tab=members${v ? `&q=${encodeURIComponent(v)}` : ''}`); });
+    main.querySelectorAll('[data-savemb]').forEach((b) => b.addEventListener('click', async () => {
+      const id = b.dataset.savemb; const cid = CSS.escape(id);
+      try {
+        await api(`/api/admin/members/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({
+          mb_level: Number(main.querySelector(`[data-lv="${cid}"]`).value),
+          mb_status: main.querySelector(`[data-st="${cid}"]`).value,
+          admin_memo: main.querySelector(`[data-memo="${cid}"]`).value,
+        }) });
+        toast(`${id} 저장 완료`); renderAdmin(params);
+      } catch (err) { toast(err.message); }
+    }));
+    main.querySelectorAll('[data-ptapply]').forEach((b) => b.addEventListener('click', async () => {
+      const id = b.dataset.ptapply; const cid = CSS.escape(id);
+      const delta = Number(main.querySelector(`[data-pdelta="${cid}"]`).value);
+      if (!Number.isInteger(delta) || delta === 0) { toast('포인트 증감값(± 정수)을 입력하세요.'); return; }
+      try {
+        const r = await api(`/api/admin/members/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ point_delta: delta, point_reason: main.querySelector(`[data-preason="${cid}"]`).value.trim() }) });
+        toast(`${id} 포인트 ${delta > 0 ? '+' : ''}${delta}P 적용 → ${Number(r.mb_point).toLocaleString()}P`); renderAdmin(params);
+      } catch (err) { toast(err.message); }
+    }));
+    main.querySelectorAll('[data-unlock]').forEach((b) => b.addEventListener('click', async () => {
+      try { await api(`/api/admin/members/${encodeURIComponent(b.dataset.unlock)}/unlock`, { method: 'POST', body: '{}' }); toast(`${b.dataset.unlock} 로그인 잠금 해제 완료`); renderAdmin(params); } catch (err) { toast(err.message); }
+    }));
+    main.querySelectorAll('[data-resetlink]').forEach((b) => b.addEventListener('click', async () => {
+      try {
+        const r = await api(`/api/admin/members/${encodeURIComponent(b.dataset.resetlink)}/reset-link`, { method: 'POST', body: '{}' });
+        const out = $('#adminResetOut');
+        out.hidden = false; out.classList.remove('hidden');
+        out.innerHTML = `<strong>🔑 ${esc(r.mb_nick || r.mb_id)} 1회용 비밀번호 재설정 링크</strong> (${r.expires_in_min}분간 1회 사용)<div class="reset-link-row"><input id="adminResetUrl" readonly value="${esc(r.reset_url)}"/><button type="button" class="btn" id="copyResetUrl">복사</button></div><small class="muted">이 링크를 회원에게 전달하면 회원이 새 비밀번호를 직접 설정합니다.</small>`;
+        $('#copyResetUrl').addEventListener('click', async () => { const inp = $('#adminResetUrl'); inp.select(); try { await navigator.clipboard.writeText(inp.value); toast('재설정 링크를 복사했습니다.'); } catch { document.execCommand('copy'); toast('복사했습니다.'); } });
+        out.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } catch (err) { toast(err.message); }
+    }));
+    main.querySelectorAll('[data-mr]').forEach((b) => b.addEventListener('click', async () => {
+      try { await api(`/api/admin/member-reports/${b.dataset.mr}`, { method: 'PATCH', body: JSON.stringify({ status: b.dataset.val }) }); toast('회원 신고 처리 완료'); renderAdmin(params); } catch (err) { toast(err.message); }
+    }));
   } else if (tab === 'boards') {
     const [{ boards }, { posts }] = await Promise.all([api('/api/boards'), api(`/api/admin/posts?limit=60${statusFilter ? `&wr_status=${encodeURIComponent(statusFilter)}` : ''}`)]);
     main.innerHTML = `<h2>게시판·매거진 관리 (스킨 · 승인제 · 권한)</h2>
@@ -1870,6 +2337,8 @@ function renderSitemap() {
 
 async function renderRoute() {
   cleanupHeroCarousel(); // SPA 라우트 이동 시 추천 명곡 캐러셀 타이머·리스너 정리
+  hideMemberPopup();
+  if (!(location.pathname === '/messages' && new URLSearchParams(location.search).get('tab') === 'chat')) cleanupChatPoll();
   const path = location.pathname; const params = new URLSearchParams(location.search);
   try {
     if (path === '/' || path === '/index.html') await renderHome();
@@ -1883,6 +2352,8 @@ async function renderRoute() {
     else if (path === '/discover') await renderDiscovery(params);
     else if (path.startsWith('/board/')) await renderBoard(path.replace('/board/', ''));
     else if (path.startsWith('/song/')) await renderSongDetail(Number(path.replace('/song/', '')));
+    else if (path.startsWith('/member/')) await renderMemberPosts(decodeURIComponent(path.split('/')[2] || ''), params);
+    else if (path === '/reset-password') renderResetPassword(params);
     else if (path === '/my-music') await renderMyMusic(params);
     else if (path === '/messages') await renderMessages(params);
     else if (path === '/login') renderLogin();
