@@ -117,3 +117,14 @@ music-portal-cf/
 ├── src/index.js          # Zero-dependency Worker API
 └── public/ (index.html · app.js · styles.css)  # SPA 포털 UI
 ```
+
+## v5.2 마켓플레이스 (중고 직거래 · 자작곡/BGM 마켓 · 신곡 홍보 슬롯)
+
+- **공통 마켓 탭 바** — `/shop` · `/market` · `/audio-market` · `/promote` 상단에 4개 마켓 왕복 탭(상단 글로벌 내비게이션 7개는 그대로 유지, 푸터·홈 배너에서 진입).
+- **🎸 중고 악기·장비 직거래 `/market`** — 카테고리(기타/베이스·건반/피아노·드럼/타악·마이크/오디오·스피커/헤드폰·기타)·지역·상태(판매중/예약중/거래완료) 필터 + 검색. 매물 등록/수정/삭제(`/market/new`, `/market/:id`), 이미지 업로드(5MB 이하 원본 → 브라우저에서 최대 1280px JPEG 자동 압축, DataURL 저장 · 서버 MIME·용량·매직바이트 검증). **`판매자와 1:1 채팅`(`/messages?tab=chat&to=:mb_id`) · `쪽지 보내기` 즉시 연동**. `[예시]` 시드 6건은 `is_example=1` 로 구분되며 관리자에서 원클릭 일괄 삭제.
+- **🎵 자작곡 · BGM 디지털 마켓 `/audio-market`** — 등록 폼에 **필수 저작권 확인 체크박스**(“본인이 100% 저작권을 보유한 자작곡/직접 제작 음원임을 확인합니다 (타인 음원·유튜브 추출 무단 판매 금지)”) + 상세 **신고하기**(`reports.target_type='audio'` → 관리자 신고 관리). 커버·장르·BPM·용도·가격·라이선스(개인용/상업용)·미리듣기(YouTube 임베드 또는 오디오 URL) · 다운로드 파일 URL(입금 확인 후에만 구매자에게 노출).
+- **장바구니 → 주문 → 입금 확인 → 다운로드** — `장바구니 담기` → `/cart`(수량/삭제/합계) → `주문하기`(`market_orders` + `market_order_items` 스냅샷). `TOSS_CLIENT_KEY` 미연동 시 **무통장 입금 안내**(계좌는 `/admin?tab=orders` 에서 설정, 미설정 시 “관리자 계좌 설정 예정”). 관리자 **`입금 확인 완료`** 클릭 → 구매자 **`/my-purchases`** 에서 다운로드 링크 즉시 오픈.
+- **📣 신곡 홍보 슬롯 `/promote`** — ① 메인 롤링 배너 ② 매거진 추천 소개 글 ③ 상단 공지 띠 배너(기본 50,000 / 30,000 / 30,000원 · 가격·기간은 관리자에서 수정). 신청서(희망 시작일·곡/채널 URL·홍보 문구·연락처) → `promote_requests`. 관리자 승인 시 슬롯에 따라 **`banners`(strip/main) 자동 등록** 또는 **매거진(news) 추천 글 자동 발행**, 반려·승인 취소 시 배너 OFF·글 숨김.
+- **관리자 14탭** — 기존 11탭 + `중고 매물 관리`(숨김/삭제/예시 정리 + 자작곡 상품·신고) · `주문 · 입금 확인`(계좌 설정·입금 확인) · `홍보 신청 관리`(승인/반려/가격 설정). 대시보드에 중고 매물·자작곡·입금 대기·홍보 대기 카운트 추가.
+- **DB (무손실·멱등)** — `market_items`, `audio_products`, `cart_items`, `market_orders`, `market_order_items`, `promote_requests` 신규 테이블 + `site_settings`(`bank_name`,`bank_account`,`bank_holder`,`promote_slots`). `ensureSchema()` 버전 52, `migrate_v52.sql` 첨부.
+- **신규 API** — `GET/POST /api/market/items`, `GET/PUT/DELETE /api/market/items/:id`, `GET /api/market/items/:id/image`, `GET/POST /api/audio/items`, `GET/PUT/DELETE /api/audio/items/:id`, `GET /api/audio/items/:id/image`, `GET/POST /api/cart`, `PATCH/DELETE /api/cart/:id`, `POST /api/orders`, `GET /api/orders/mine`(=`/api/my-purchases`), `GET /api/promote/slots`, `POST /api/promote/requests`, `GET /api/promote/mine`, `GET /api/admin/market`, `PATCH/DELETE /api/admin/market/:id`, `POST /api/admin/market/purge-examples`, `PATCH/DELETE /api/admin/audio/:id`, `GET /api/admin/orders`, `PATCH /api/admin/orders/:id`, `GET /api/admin/promote`, `PATCH /api/admin/promote/:id`.
