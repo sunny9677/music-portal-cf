@@ -199,11 +199,19 @@ async function openDongRadio(trackToPlay = null) {
   $('#radioCollapseBtn').textContent = '접기';
   setVisible(bar, true);
   state.radio.open = true;
+  // v4.8: 재생할 곡이 아직 없을 때는 '대기(▶)' 상태로 먼저 맞춘다 — 제목·버튼·iframe 상태가 어긋나지 않게
+  const willPlayImmediate = Boolean(trackToPlay && validYtId(trackToPlay.wr_youtube_id));
+  const hasCurrent = Boolean(state.radio.current && validYtId(state.radio.current.wr_youtube_id));
+  if (!willPlayImmediate && !hasCurrent) {
+    $('#radioNowTitle').textContent = '곡을 불러오는 중...';
+    $('#radioNowArtist').textContent = '-';
+    $('#radioPlayBtn').textContent = '▶';
+  }
   await loadRadioQueue();
-  if (trackToPlay && validYtId(trackToPlay.wr_youtube_id)) {
+  if (willPlayImmediate) {
     state.radio.queues.mixes = [trackToPlay, ...state.radio.queues.mixes.filter((x) => x.wr_id !== trackToPlay.wr_id)];
     playRadioTrack(0, 'mixes');
-  } else if (state.radio.current && validYtId(state.radio.current.wr_youtube_id)) {
+  } else if (hasCurrent) {
     // 닫았던 라디오를 다시 열면 듣던 곡부터 다시 재생
     const list = state.radio.queues[state.radio.qTab] || [];
     const idx = list.findIndex((t) => t.wr_id === state.radio.current.wr_id);
@@ -212,6 +220,12 @@ async function openDongRadio(trackToPlay = null) {
     else radioPlayVideo(state.radio.current.wr_youtube_id);
   } else if (state.radio.queues.chart_top.length) {
     playRadioTrack(0, 'chart_top');
+  } else {
+    // v4.8: 재생 목록이 비어 있으면 대기 상태 유지 (제목·아티스트·▶·iframe 없음)
+    state.radio.playing = false;
+    $('#radioNowTitle').textContent = '재생할 곡을 선택하세요';
+    $('#radioNowArtist').textContent = '-';
+    $('#radioPlayBtn').textContent = '▶';
   }
   syncRadioHeight();
 }
@@ -228,6 +242,7 @@ function loadYouTubeIframeApi() {
   ytApiPromise = new Promise((resolve, reject) => {
     let settled = false;
     let poll = null;
+    let scriptEl = document.querySelector(`script[src="${YT_IFRAME_API_SRC}"]`);
     const timer = setTimeout(() => done(Boolean(window.YT && window.YT.Player)), 12000);
     function done(ok) {
       if (settled) return;
@@ -235,15 +250,21 @@ function loadYouTubeIframeApi() {
       clearTimeout(timer);
       if (poll) clearInterval(poll);
       if (ok) resolve(window.YT);
-      else { ytApiPromise = null; reject(new Error('YouTube IFrame API를 불러오지 못했습니다.')); }
+      else {
+        // v4.8: 실패한 로더 스크립트는 치우고 다음 호출 때 다시 시도할 수 있게 한다
+        if (scriptEl) { try { scriptEl.remove(); } catch {} }
+        ytApiPromise = null;
+        reject(new Error('YouTube IFrame API를 불러오지 못했습니다.'));
+      }
     }
     window.onYouTubeIframeAPIReady = () => done(true);
-    if (!document.querySelector(`script[src="${YT_IFRAME_API_SRC}"]`)) {
+    if (!scriptEl) {
       const s = document.createElement('script');
       s.src = YT_IFRAME_API_SRC;
       s.async = true;
       s.onerror = () => done(false);
       document.head.appendChild(s);
+      scriptEl = s;
     }
     poll = setInterval(() => { if (window.YT && typeof window.YT.Player === 'function') done(true); }, 250);
   });
@@ -261,13 +282,45 @@ function decorateRadioIframe(ifr) {
   ifr.setAttribute('allowfullscreen', '');
 }
 
+// v4.8: 닫힌 동라디오의 iframe 제거 — 숨은 iframe 이 현재 페이지를 다시 불러오지 않도록
+//   · YT.Player 를 destroy() 하고 200×200 iframe 자리를 빈 마운트 div 로 복구한다(다시 열면 새로 생성)
+function resetRadioMount() {
+  const wrap = $('#radioIframeWrap');
+  if (!wrap) return;
+  const old = $('#radioIframe');
+  if (old && old.tagName === 'IFRAME') {
+    try { old.src = 'about:blank'; } catch {}
+    old.remove();
+  }
+  if (!wrap.querySelector('#radioIframe')) {
+    const mount = document.createElement('div');
+    mount.id = 'radioIframe';
+    mount.className = 'radio-player-mount';
+    mount.title = '동라디오 플레이어';
+    wrap.appendChild(mount);
+  }
+}
+
+function teardownRadioPlayer() {
+  const r = state.radio;
+  const p = r.player;
+  r.player = null;
+  r.playerReady = false;
+  r.playerPromise = null;
+  r.playerFallback = false;
+  r.videoId = null;
+  if (p && typeof p.destroy === 'function') { try { p.destroy(); } catch {} }
+  resetRadioMount();
+}
+
 function ensureRadioPlayer() {
   const r = state.radio;
   if (r.player) return Promise.resolve(r.player);
   if (r.playerPromise) return r.playerPromise;
   r.playerPromise = loadYouTubeIframeApi()
     .then(() => new Promise((resolve, reject) => {
-      const mount = $('#radioIframe');
+      let mount = $('#radioIframe');
+      if (!mount || mount.tagName !== 'DIV') { resetRadioMount(); mount = $('#radioIframe'); }
       if (!mount) { reject(new Error('플레이어 영역을 찾을 수 없습니다.')); return; }
       try {
         const player = new YT.Player(mount, {
@@ -367,7 +420,7 @@ function stopRadioPlayback() {
     try { p.stopVideo(); } catch {}
   } else if (r.playerFallback) {
     const ifr = $('#radioIframe');
-    if (ifr) ifr.src = '';
+    if (ifr) ifr.src = 'about:blank';
   }
 }
 
@@ -517,7 +570,7 @@ function toggleRadioPlay() {
     if (btn) btn.textContent = '▶';
     const p = r.player;
     if (p && r.playerReady && typeof p.pauseVideo === 'function') { try { p.pauseVideo(); } catch {} }
-    else if (r.playerFallback) { const ifr = $('#radioIframe'); if (ifr) ifr.src = ''; }
+    else if (r.playerFallback) { const ifr = $('#radioIframe'); if (ifr) ifr.src = 'about:blank'; }
     return;
   }
   r.playing = true;
@@ -903,7 +956,8 @@ function renderBoardBySkin(skin, posts) {
   if (skin === 'video') return `<div class="skin-video-grid">${posts.map((p) => `<a class="song-card" href="/song/${p.wr_id}" data-link="/song/${p.wr_id}">${validYtId(p.wr_youtube_id) ? `<img src="${ytThumb(p.wr_youtube_id)}" alt="${esc(p.wr_subject)}" loading="lazy" />` : ''}<div class="song-card-body"><div class="song-card-title">▶ ${esc(p.wr_subject)}</div><div class="song-card-artist">${esc(p.wr_artist || p.ca_name)}</div></div></a>`).join('')}</div>`;
   if (skin === 'webzine') return `<div>${posts.map((p) => `<article class="skin-webzine-item">${validYtId(p.wr_youtube_id) ? `<img src="${ytThumb(p.wr_youtube_id)}" alt="${esc(p.wr_subject)}" loading="lazy" />` : `<div class="era-year-badge"><strong>${esc(p.ca_name.slice(0,2))}</strong><span>${esc(String(p.created_at).slice(0,10))}</span></div>`}<div><span class="pill">${esc(p.ca_name)}</span><h3 style="margin:6px 0"><a href="/song/${p.wr_id}" data-link="/song/${p.wr_id}">${esc(p.wr_subject)}</a></h3><p style="margin:0; font-size:13.5px; color:var(--muted);">${esc((p.story_text || p.wr_content || '').slice(0, 140))}</p></div></article>`).join('')}</div>`;
   if (skin === 'timeline') return `<div class="skin-timeline">${posts.map((p) => `<div class="skin-timeline-item"><span class="pill">${esc(p.release_year || String(p.created_at).slice(0, 10))}</span><h3 style="margin:5px 0"><a href="/song/${p.wr_id}" data-link="/song/${p.wr_id}">${esc(p.wr_subject)}</a></h3><p style="margin:0; font-size:13.5px; color:var(--muted);">${esc((p.story_text || p.wr_content || '').slice(0, 140))}</p></div>`).join('')}</div>`;
-  return `<div class="table-scroll"><table class="data-table"><thead><tr><th>분류</th><th>제목</th><th>작성자</th><th>조회</th><th>등록일</th></tr></thead><tbody>${posts.map((p) => `<tr><td><span class="pill">${esc(p.ca_name)}</span></td><td><a href="/song/${p.wr_id}" data-link="/song/${p.wr_id}"><strong>${esc(p.wr_subject)}</strong></a></td><td>${esc(p.mb_nick || '에디터')}</td><td>${p.wr_hit}</td><td>${String(p.created_at).slice(0, 10)}</td></tr>`).join('')}</tbody></table></div>`;
+  // v4.8: 모바일(≤640px)에서는 .board-table 이 카드형 목록으로 바뀐다 — 셀마다 data-label 로 항목명 표시
+  return `<div class="table-scroll"><table class="data-table board-table"><thead><tr><th>분류</th><th>제목</th><th>작성자</th><th>조회</th><th>등록일</th></tr></thead><tbody>${posts.map((p) => `<tr><td data-label="분류"><span class="pill">${esc(p.ca_name)}</span></td><td data-label="제목"><a href="/song/${p.wr_id}" data-link="/song/${p.wr_id}"><strong>${esc(p.wr_subject)}</strong></a></td><td data-label="작성자">${esc(p.mb_nick || '에디터')}</td><td data-label="조회">${p.wr_hit}</td><td data-label="등록일">${String(p.created_at).slice(0, 10)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 async function renderBoard(boTable) {
@@ -917,7 +971,9 @@ async function renderCharts(params) {
   const tab = params.get('tab') || 'top200';
   const filter = params.get('filter') || '';
   const data = await api(`/api/charts?tab=${encodeURIComponent(tab)}&filter=${encodeURIComponent(filter)}`);
-  root().innerHTML = `<div class="panel"><div class="panel-head"><h2>차트관</h2></div><div class="sub-tabs"><a class="tab-btn ${tab === 'top200' ? 'active' : ''}" href="/charts?tab=top200" data-link="/charts?tab=top200">TOP 200</a><a class="tab-btn ${tab === 'genre' ? 'active' : ''}" href="/charts?tab=genre&filter=${encodeURIComponent(data.genres[0]?.ca_name || '')}" data-link="/charts?tab=genre&filter=${encodeURIComponent(data.genres[0]?.ca_name || '')}">장르별</a><a class="tab-btn ${tab === 'era' ? 'active' : ''}" href="/charts?tab=era&filter=${encodeURIComponent(data.eras[0]?.era_decade || '')}" data-link="/charts?tab=era&filter=${encodeURIComponent(data.eras[0]?.era_decade || '')}">시대별</a><a class="tab-btn ${tab === 'mv' ? 'active' : ''}" href="/charts?tab=mv" data-link="/charts?tab=mv">뮤직비디오</a></div>${tab === 'genre' ? `<div class="tag-cloud">${data.genres.map((g) => `<a class="idx-btn ${filter === g.ca_name ? 'active' : ''}" href="/charts?tab=genre&filter=${encodeURIComponent(g.ca_name)}" data-link="/charts?tab=genre&filter=${encodeURIComponent(g.ca_name)}">${esc(g.ca_name)} (${g.cnt})</a>`).join('')}</div>` : ''}${tab === 'era' ? `<div class="tag-cloud">${data.eras.map((e) => `<a class="idx-btn ${filter === e.era_decade ? 'active' : ''}" href="/charts?tab=era&filter=${encodeURIComponent(e.era_decade)}" data-link="/charts?tab=era&filter=${encodeURIComponent(e.era_decade)}">${esc(e.era_decade)} (${e.cnt})</a>`).join('')}</div>` : ''}<div class="card-grid">${(data.items || []).map(songCardHtml).join('') || '<p>조건에 맞는 곡이 없습니다.</p>'}</div></div>`;
+  // v4.8: 필터 없이 진입하면 API 가 첫 번째 칩을 기본 선택해 돌려준다(data.filter) — 칩 하이라이트·안내에 사용
+  const activeFilter = filter || data.filter || '';
+  root().innerHTML = `<div class="panel"><div class="panel-head"><h2>차트관</h2></div><div class="sub-tabs"><a class="tab-btn ${tab === 'top200' ? 'active' : ''}" href="/charts?tab=top200" data-link="/charts?tab=top200">TOP 200</a><a class="tab-btn ${tab === 'genre' ? 'active' : ''}" href="/charts?tab=genre&filter=${encodeURIComponent(data.genres[0]?.ca_name || '')}" data-link="/charts?tab=genre&filter=${encodeURIComponent(data.genres[0]?.ca_name || '')}">장르별</a><a class="tab-btn ${tab === 'era' ? 'active' : ''}" href="/charts?tab=era&filter=${encodeURIComponent(data.eras[0]?.era_decade || '')}" data-link="/charts?tab=era&filter=${encodeURIComponent(data.eras[0]?.era_decade || '')}">시대별</a><a class="tab-btn ${tab === 'mv' ? 'active' : ''}" href="/charts?tab=mv" data-link="/charts?tab=mv">뮤직비디오</a></div>${tab === 'genre' ? `<div class="tag-cloud">${data.genres.map((g) => `<a class="idx-btn ${activeFilter === g.ca_name ? 'active' : ''}" href="/charts?tab=genre&filter=${encodeURIComponent(g.ca_name)}" data-link="/charts?tab=genre&filter=${encodeURIComponent(g.ca_name)}">${esc(g.ca_name)} (${g.cnt})</a>`).join('')}</div>` : ''}${tab === 'era' ? `<div class="tag-cloud">${data.eras.map((e) => `<a class="idx-btn ${activeFilter === e.era_decade ? 'active' : ''}" href="/charts?tab=era&filter=${encodeURIComponent(e.era_decade)}" data-link="/charts?tab=era&filter=${encodeURIComponent(e.era_decade)}">${esc(e.era_decade)} (${e.cnt})</a>`).join('')}</div>` : ''}${tab === 'mv' ? `<p class="chart-note">공식 뮤직비디오(Official Video · MV · M/V) 제목으로 판별한 곡만 좋아요·조회·재생 순으로 모은 목록입니다. (${(data.items || []).length}곡)</p>` : ''}<div class="card-grid">${(data.items || []).map(songCardHtml).join('') || '<p>조건에 맞는 곡이 없습니다.</p>'}</div></div>`;
 }
 
 async function renderArtists(params) {
@@ -984,7 +1040,8 @@ async function renderMyMusic(params) {
 }
 
 function renderLogin() {
-  root().innerHTML = `<div class="two-col"><div class="panel"><h2>로그인</h2><form id="loginForm" class="stack-form"><label>아이디 <input id="loginId" required/></label><label>비밀번호 <input id="loginPw" type="password" required/></label><button class="btn btn-accent">로그인</button></form></div><div class="panel"><h2>회원가입 (+100P)</h2><form id="regForm" class="stack-form"><label>아이디 <input id="regId" required/></label><label>비밀번호 (8자 이상) <input id="regPw" type="password" minlength="8" required/></label><label>이름 <input id="regName" required/></label><label>닉네임 <input id="regNick" required/></label><label>이메일 <input id="regEmail" type="email" required/></label><button class="btn btn-primary">가입하기</button></form></div></div>`;
+  // v4.8: 로그인·회원가입 <input> 7개에 name · autocomplete · placeholder 추가 (비밀번호 관리자·접근성)
+  root().innerHTML = `<div class="two-col"><div class="panel"><h2>로그인</h2><form id="loginForm" class="stack-form"><label>아이디 <input id="loginId" name="mb_id" autocomplete="username" placeholder="아이디를 입력하세요" required/></label><label>비밀번호 <input id="loginPw" name="mb_password" type="password" autocomplete="current-password" placeholder="비밀번호를 입력하세요" required/></label><button class="btn btn-accent">로그인</button></form></div><div class="panel"><h2>회원가입 (+100P)</h2><form id="regForm" class="stack-form"><label>아이디 <input id="regId" name="reg_id" autocomplete="username" placeholder="영문·숫자 아이디" required/></label><label>비밀번호 (8자 이상) <input id="regPw" name="reg_password" type="password" autocomplete="new-password" minlength="8" placeholder="8자 이상 비밀번호" required/></label><label>이름 <input id="regName" name="reg_name" autocomplete="name" placeholder="이름" required/></label><label>닉네임 <input id="regNick" name="reg_nick" autocomplete="nickname" placeholder="사이트에서 보여질 닉네임" required/></label><label>이메일 <input id="regEmail" name="reg_email" type="email" autocomplete="email" placeholder="name@example.com" required/></label><button class="btn btn-primary">가입하기</button></form></div></div>`;
   $('#loginForm').addEventListener('submit', async (e) => { e.preventDefault(); try { const d = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ mb_id: $('#loginId').value.trim(), mb_password: $('#loginPw').value }) }); state.user = d.user; updateNavAuth(); toast('환영합니다!'); navigate('/'); } catch (err) { toast(err.message); } });
   $('#regForm').addEventListener('submit', async (e) => { e.preventDefault(); try { const d = await api('/api/auth/register', { method: 'POST', body: JSON.stringify({ mb_id: $('#regId').value.trim(), mb_password: $('#regPw').value, mb_name: $('#regName').value.trim(), mb_nick: $('#regNick').value.trim(), mb_email: $('#regEmail').value.trim() }) }); state.user = d.user; updateNavAuth(); toast('가입 완료 (+100P)'); navigate('/'); } catch (err) { toast(err.message); } });
 }
@@ -1196,6 +1253,7 @@ $('#radioCloseBtn').addEventListener('click', () => {
   state.radio.open = false;
   state.radio.drawerOpen = false;
   stopRadioPlayback();
+  teardownRadioPlayer(); // v4.8: 닫기 = iframe 제거 (숨은 iframe 이 페이지를 중복 로드하지 않도록)
   setVisible($('#radioPlayerBar'), false);
   renderRadioDrawerState();
   syncRadioHeight();
@@ -1548,10 +1606,10 @@ async function renderSongDetail(wrId) {
   const qLyrics = encodeURIComponent(`${p.wr_artist} ${p.wr_subject} 가사`); const qGenius = encodeURIComponent(`${p.wr_artist} ${p.wr_subject} lyrics`);
   root().innerHTML = `<div class="detail-layout"><div class="panel">
     <div class="detail-top"><a href="/" data-link="/" class="btn">← 홈으로</a><div class="detail-owner-actions">${canEdit ? `<a href="/write?edit=${p.wr_id}" data-link="/write?edit=${p.wr_id}" class="btn">수정</a><button type="button" id="btnDeletePost" class="btn btn-danger">삭제</button>` : ''}${canReport ? `<button type="button" id="btnReportPost" class="btn">🚨 신고</button>` : ''}</div></div>
-    <span class="pill">${esc(p.ca_name)}</span> ${p.content_type === 'mix' ? `<span class="pill pill-warn">논스톱 모음 ${p.duration_min ? `${p.duration_min}분` : '1h+'}</span>` : ''} ${p.era_decade ? `<span class="pill">${esc(p.era_decade)}</span>` : ''}
+    ${isArticle ? `<span class="pill">${esc(p.ca_name)}</span>` : `<a class="pill pill-link" href="/charts?tab=genre&filter=${encodeURIComponent(p.ca_name || '')}" data-link="/charts?tab=genre&filter=${encodeURIComponent(p.ca_name || '')}" title="${esc(p.ca_name)} 장르별 차트 보기">${esc(p.ca_name)}</a>`} ${p.content_type === 'mix' ? `<span class="pill pill-warn">논스톱 모음 ${p.duration_min ? `${p.duration_min}분` : '1h+'}</span>` : ''} ${p.era_decade ? `<a class="pill pill-link" href="/charts?tab=era&filter=${encodeURIComponent(p.era_decade)}" data-link="/charts?tab=era&filter=${encodeURIComponent(p.era_decade)}" title="${esc(p.era_decade)} 시대별 차트 보기">${esc(p.era_decade)}</a>` : ''}
     <h1 style="margin:8px 0 4px;">${esc(p.wr_subject)}</h1>
     <p style="margin:0 0 12px; color:var(--muted); font-size:14px;">${p.artist_slug ? `<a href="/artist/${esc(p.artist_slug)}" data-link="/artist/${esc(p.artist_slug)}"><strong>${esc(p.wr_artist)}</strong></a>` : `<strong>${esc(p.wr_artist || '-')}</strong>`} · 조회 ${p.wr_hit} · 좋아요 <span id="likeCount">${p.like_count || 0}</span></p>
-    <div style="margin-bottom:10px; display:flex; gap:8px; flex-wrap:wrap;">${isArticle ? '' : `<button type="button" id="btnFavToggle" class="btn">${data.is_favorited ? '♥ 좋아한 음악 해제' : '♡ 좋아한 음악 담기'}</button>`}${validYtId(p.wr_youtube_id) ? `<button type="button" id="btnSendRadio" class="btn btn-accent">동라디오로 듣기</button>` : ''}<button type="button" id="btnScrapToggle" class="btn">${data.is_scrapped ? '📌 스크랩 해제' : '📌 스크랩'}</button>${state.user && state.user.mb_id !== p.mb_id ? `<a class="btn" href="/messages?compose=1&to=${encodeURIComponent(p.mb_id)}" data-link="/messages?compose=1&to=${encodeURIComponent(p.mb_id)}">✉ 작성자에게 쪽지</a>` : ''}</div>
+    <div class="${isArticle ? 'song-actions song-actions-article' : 'song-actions'}">${isArticle ? '' : `<button type="button" id="btnFavToggle" class="btn">${data.is_favorited ? '♥ 좋아한 음악 해제' : '♡ 좋아한 음악 담기'}</button>`}${validYtId(p.wr_youtube_id) ? `<button type="button" id="btnSendRadio" class="btn btn-accent">동라디오로 듣기</button>` : ''}<button type="button" id="btnScrapToggle" class="btn">${data.is_scrapped ? '📌 스크랩 해제' : '📌 스크랩'}</button>${state.user && state.user.mb_id !== p.mb_id ? `<a class="btn" href="/messages?compose=1&to=${encodeURIComponent(p.mb_id)}" data-link="/messages?compose=1&to=${encodeURIComponent(p.mb_id)}">✉ 작성자에게 쪽지</a>` : ''}</div>
     ${validYtId(p.wr_youtube_id) ? `<div class="video-wrap"><iframe src="https://www.youtube.com/embed/${p.wr_youtube_id}?rel=0" title="${esc(p.wr_subject)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>` : ''}
     <div class="story-box"><h3>${isArticle ? '본문' : '곡 이야기 · 배경 스토리'}</h3><p style="margin:0; white-space:pre-wrap;">${esc(p.story_text || p.wr_content || '등록된 내용이 없습니다.')}</p></div>
     ${p.listening_points ? `<div class="story-box"><h3>감상 포인트 · 추천 이유</h3><p style="margin:0; white-space:pre-wrap;">${esc(p.listening_points)}</p></div>` : ''}

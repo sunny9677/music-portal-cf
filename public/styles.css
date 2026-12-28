@@ -327,6 +327,13 @@ a { color: inherit; text-decoration: none; }
 .lyrics-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .pill { display: inline-block; padding: 3px 9px; border-radius: 99px; font-size: 12px; font-weight: 700; background: rgba(124, 58, 237, 0.14); color: var(--purple); }
 .pill-warn { background: #fef3c7; color: #92400e; }
+/* v4.8: 곡 상세 장르·시대 배지 → 클릭 링크 */
+a.pill-link { text-decoration: none; cursor: pointer; transition: background-color .15s ease, filter .15s ease; }
+a.pill-link:hover, a.pill-link:focus-visible { background: rgba(124, 58, 237, 0.28); filter: brightness(1.1); text-decoration: underline; }
+/* v4.8: 곡 상세 액션 버튼 줄 (모바일 3등분 그리드는 아래 미디어쿼리) */
+.song-actions { margin-bottom: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+/* v4.8: 차트관 탭 안내문 (뮤직비디오 탭 설명) */
+.chart-note { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
 .ext-link { padding: 6px 12px; border: 1px solid var(--border); border-radius: 7px; font-size: 12.5px; font-weight: 700; background: var(--surface); }
 
 /* Era Cards */
@@ -575,13 +582,17 @@ a { color: inherit; text-decoration: none; }
   .radio-now { min-width: 0; flex: 0 0 auto; }
   .radio-now-title { font-size: 13px; line-height: 1.28; -webkit-line-clamp: 2; }
   .radio-now-artist { font-size: 11px; margin-top: 2px; }
-  .radio-controls { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; flex: 0 0 auto; }
-  .rp-btn { min-width: 0; width: 100%; height: 30px; padding: 2px 0; font-size: 13px; border-radius: 6px; }
-  #radioCollapseBtn { display: none; }
+  /* v4.8: 모바일 동라디오 컨트롤 1줄 → 2줄 그리드 (윗줄 ⏮ ▶ ⏭ 🔁 · 아랫줄 ♡ 접기 ✕) — 터치 영역 38px, 접기 버튼 포함 */
+  .radio-controls { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; flex: 0 0 auto; }
+  .rp-btn { min-width: 0; width: 100%; height: 38px; padding: 0; font-size: 15px; border-radius: 8px; }
+  #radioPrevBtn, #radioPlayBtn, #radioNextBtn, #radioShuffleBtn { grid-column: span 3; }
+  #radioLikeBtn, #radioCollapseBtn, #radioCloseBtn { grid-column: span 4; }
+  #radioCollapseBtn { display: inline-flex; font-size: 12.5px; padding: 0; }
+  #radioCloseBtn { font-size: 14px; }
   .radio-mobile-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; flex: 0 0 auto; }
   .rm-tab {
     display: flex; align-items: center; justify-content: center; gap: 2px;
-    min-width: 0; height: 28px; padding: 0 3px;
+    min-width: 0; height: 26px; padding: 0 3px;
     background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.2);
     border-radius: 6px; font-size: 10.5px; font-weight: 800; cursor: pointer; white-space: nowrap; overflow: hidden;
   }
@@ -613,6 +624,11 @@ a { color: inherit; text-decoration: none; }
   .radio-player-bar.collapsed .radio-iframe-wrap,
   .radio-player-bar.collapsed .radio-queue-panel { display: none; }
   .radio-player-bar.collapsed .radio-body { height: auto; flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; }
+  /* v4.8: 모바일 접기(최소화) — 제목 + 2줄 컨트롤만 남기고 목록 탭·아티스트 숨김 */
+  .radio-player-bar.collapsed .radio-now { flex: 1 1 100%; }
+  .radio-player-bar.collapsed .radio-now-artist { display: none; }
+  .radio-player-bar.collapsed .radio-controls { flex: 1 1 100%; width: 100%; }
+  .radio-player-bar.collapsed .radio-mobile-tabs { display: none; }
 }
 
 
@@ -732,11 +748,14 @@ a { color: inherit; text-decoration: none; }
   html[data-view-mode="mobile"] .radio-now { min-width: 0; flex: 0 0 auto; }
   html[data-view-mode="mobile"] .radio-now-title { font-size: 13px; line-height: 1.28; -webkit-line-clamp: 2; }
   html[data-view-mode="mobile"] .radio-now-artist { font-size: 11px; margin-top: 2px; }
-  html[data-view-mode="mobile"] .radio-controls { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; flex: 0 0 auto; }
-  html[data-view-mode="mobile"] .rp-btn { min-width: 0; width: 100%; height: 30px; padding: 2px 0; font-size: 13px; border-radius: 6px; }
-  html[data-view-mode="mobile"] #radioCollapseBtn { display: none; }
+  html[data-view-mode="mobile"] .radio-controls { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; flex: 0 0 auto; }
+  html[data-view-mode="mobile"] .rp-btn { min-width: 0; width: 100%; height: 38px; padding: 0; font-size: 15px; border-radius: 8px; }
+  html[data-view-mode="mobile"] #radioPrevBtn, html[data-view-mode="mobile"] #radioPlayBtn, html[data-view-mode="mobile"] #radioNextBtn, html[data-view-mode="mobile"] #radioShuffleBtn { grid-column: span 3; }
+  html[data-view-mode="mobile"] #radioLikeBtn, html[data-view-mode="mobile"] #radioCollapseBtn, html[data-view-mode="mobile"] #radioCloseBtn { grid-column: span 4; }
+  html[data-view-mode="mobile"] #radioCollapseBtn { display: inline-flex; font-size: 12.5px; padding: 0; }
+  html[data-view-mode="mobile"] #radioCloseBtn { font-size: 14px; }
   html[data-view-mode="mobile"] .radio-mobile-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; flex: 0 0 auto; }
-  html[data-view-mode="mobile"] .rm-tab { display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 0; height: 28px; padding: 0 3px; background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; font-size: 10.5px; font-weight: 800; cursor: pointer; white-space: nowrap; overflow: hidden; }
+  html[data-view-mode="mobile"] .rm-tab { display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 0; height: 26px; padding: 0 3px; background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; font-size: 10.5px; font-weight: 800; cursor: pointer; white-space: nowrap; overflow: hidden; }
   html[data-view-mode="mobile"] .rm-tab.active { background: var(--accent); color: #0f172a; border-color: var(--accent); }
   html[data-view-mode="mobile"] .radio-queue-panel { display: none; position: fixed; left: 8px; right: 8px; bottom: calc(var(--radio-h, 0px) + 6px); height: auto; max-height: 42vh; z-index: 520; overflow: hidden; background: linear-gradient(135deg, #0f172a, #1e1b4b); border: 1px solid rgba(56,189,248,0.55); border-radius: 12px; box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.5); padding: 8px 10px; }
   html[data-view-mode="mobile"] .radio-queue-panel.drawer-open { display: flex; }
@@ -750,6 +769,10 @@ a { color: inherit; text-decoration: none; }
   html[data-view-mode="mobile"] .rd-num { flex-basis: 16px; }
   html[data-view-mode="mobile"] .radio-player-bar.collapsed .radio-iframe-wrap, html[data-view-mode="mobile"] .radio-player-bar.collapsed .radio-queue-panel { display: none; }
   html[data-view-mode="mobile"] .radio-player-bar.collapsed .radio-body { height: auto; flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; }
+  html[data-view-mode="mobile"] .radio-player-bar.collapsed .radio-now { flex: 1 1 100%; }
+  html[data-view-mode="mobile"] .radio-player-bar.collapsed .radio-now-artist { display: none; }
+  html[data-view-mode="mobile"] .radio-player-bar.collapsed .radio-controls { flex: 1 1 100%; width: 100%; }
+  html[data-view-mode="mobile"] .radio-player-bar.collapsed .radio-mobile-tabs { display: none; }
   html[data-view-mode="mobile"] .main-nav { flex-wrap: nowrap; }
   html[data-view-mode="mobile"] .genre-grid { grid-template-columns: minmax(0, 1fr); }
   /* 고정(fixed) 요소는 390px 프레임 폭에 맞춰 중앙 정렬 */
@@ -784,3 +807,54 @@ a { color: inherit; text-decoration: none; }
   html[data-view-mode="mobile"] .site-header.header-hidden { transform: translateY(-100%); }
 }
 
+
+/* =====================================================================
+   v4.8: 모바일(≤640px · 내장 모바일 모드) 매거진 목록 테이블 → 카드형 목록
+   - 390px 에서 '작성자/조회/질문·정보/2026-12-27' 처럼 글자가 세로로 쪼개지던 문제 해결
+   - 분류 pill + 제목은 1행, 작성자·조회·등록일은 한 줄 메타 정보(nowrap)로 2행 배치
+   ===================================================================== */
+@media (max-width: 640px) {
+  .board-table { display: block; width: 100%; font-size: 13px; }
+  .board-table thead { display: none; }
+  .board-table tbody { display: block; }
+  .board-table tr { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 5px 8px; align-items: center; border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px; margin-bottom: 8px; background: var(--surface-alt); }
+  .board-table td { display: block; border: none; padding: 0; white-space: normal; min-width: 0; overflow-wrap: anywhere; }
+  .board-table td[data-label="분류"] { grid-column: 1; grid-row: 1; }
+  .board-table td[data-label="분류"] .pill { white-space: nowrap; }
+  .board-table td[data-label="제목"] { grid-column: 2 / span 2; grid-row: 1; }
+  .board-table td[data-label="작성자"] { grid-column: 1; grid-row: 2; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .board-table td[data-label="조회"] { grid-column: 2; grid-row: 2; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .board-table td[data-label="등록일"] { grid-column: 3; grid-row: 2; font-size: 11.5px; color: var(--muted); white-space: nowrap; justify-self: end; }
+  .board-table td[data-label="작성자"]::before { content: "작성자 "; font-weight: 700; }
+  .board-table td[data-label="조회"]::before { content: "조회 "; font-weight: 700; }
+  .board-table td[data-label="등록일"]::before { content: "등록일 "; font-weight: 700; }
+}
+
+/* =====================================================================
+   v4.8: 모바일(≤480px · 내장 모바일 모드) 곡 상세 액션 버튼 3등분 그리드
+   - '♡ 좋아한 음악 담기' · '동라디오로 듣기' · '📌 스크랩' 이 마지막 버튼만 홀로 줄바꿈되던 문제 해결
+   ===================================================================== */
+@media (max-width: 480px) {
+  .song-actions:not(.song-actions-article) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .song-actions:not(.song-actions-article) .btn { width: 100%; padding: 8px 3px; font-size: 11.5px; line-height: 1.25; text-align: center; white-space: normal; word-break: keep-all; }
+  .song-actions:not(.song-actions-article) .btn:nth-child(4) { grid-column: 1 / -1; }
+}
+@media (min-width: 721px) {
+  html[data-view-mode="mobile"] .board-table { display: block; width: 100%; font-size: 13px; }
+  html[data-view-mode="mobile"] .board-table thead { display: none; }
+  html[data-view-mode="mobile"] .board-table tbody { display: block; }
+  html[data-view-mode="mobile"] .board-table tr { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 5px 8px; align-items: center; border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px; margin-bottom: 8px; background: var(--surface-alt); }
+  html[data-view-mode="mobile"] .board-table td { display: block; border: none; padding: 0; white-space: normal; min-width: 0; overflow-wrap: anywhere; }
+  html[data-view-mode="mobile"] .board-table td[data-label="분류"] { grid-column: 1; grid-row: 1; }
+  html[data-view-mode="mobile"] .board-table td[data-label="분류"] .pill { white-space: nowrap; }
+  html[data-view-mode="mobile"] .board-table td[data-label="제목"] { grid-column: 2 / span 2; grid-row: 1; }
+  html[data-view-mode="mobile"] .board-table td[data-label="작성자"] { grid-column: 1; grid-row: 2; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  html[data-view-mode="mobile"] .board-table td[data-label="조회"] { grid-column: 2; grid-row: 2; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  html[data-view-mode="mobile"] .board-table td[data-label="등록일"] { grid-column: 3; grid-row: 2; font-size: 11.5px; color: var(--muted); white-space: nowrap; justify-self: end; }
+  html[data-view-mode="mobile"] .board-table td[data-label="작성자"]::before { content: "작성자 "; font-weight: 700; }
+  html[data-view-mode="mobile"] .board-table td[data-label="조회"]::before { content: "조회 "; font-weight: 700; }
+  html[data-view-mode="mobile"] .board-table td[data-label="등록일"]::before { content: "등록일 "; font-weight: 700; }
+  html[data-view-mode="mobile"] .song-actions:not(.song-actions-article) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  html[data-view-mode="mobile"] .song-actions:not(.song-actions-article) .btn { width: 100%; padding: 8px 3px; font-size: 11.5px; line-height: 1.25; text-align: center; white-space: normal; word-break: keep-all; }
+  html[data-view-mode="mobile"] .song-actions:not(.song-actions-article) .btn:nth-child(4) { grid-column: 1 / -1; }
+}
