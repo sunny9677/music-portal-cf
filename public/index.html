@@ -66,9 +66,15 @@
     </div>
   </header>
 
+  <!-- v5.1: 상단 공지 띠 배너 (관리자 > 배너·팝업·공지에서 ON/OFF·문구 설정) -->
+  <div id="noticeStrip" class="notice-strip hidden" role="region" aria-label="공지" hidden></div>
+
   <main id="appRoot" class="app-root">
     <div class="loading-box">OMP를 불러오는 중...</div>
   </main>
+
+  <!-- v5.1: 긴급/이벤트 공지 팝업 (관리자 > 배너·팝업·공지) -->
+  <div id="noticePopup" class="notice-popup hidden" hidden></div>
 
   <!-- Persistent Bottom Mini Player (200x200px YouTube Policy Compliant, OUTSIDE #appRoot) -->
   <section id="radioPlayerBar" class="radio-player-bar hidden" aria-label="동라디오 미니 플레이어" hidden>
@@ -134,6 +140,7 @@
         <a href="/genres" data-link="/genres">장르관</a>
         <a href="/collections" data-link="/collections">컬렉션</a>
         <a href="/search" data-link="/search">통합 검색</a>
+        <a href="/shop" data-link="/shop">🎧 장비샵</a>
         <a href="/about" data-link="/about">사이트 소개</a>
         <a href="/privacy" data-link="/privacy">개인정보처리방침</a>
         <a href="/terms" data-link="/terms">이용약관</a>

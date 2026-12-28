@@ -41,8 +41,8 @@ function readSavedRadioMode() {
 
 // Lightweight i18n dictionary stub (default Korean, UI undisturbed)
 const I18N = {
-  ko: { home: '홈', artists: '아티스트', genres: '장르관', eras: '시대관', collections: '컬렉션', charts: '차트관', magazine: '매거진', discover: '발견' },
-  en: { home: 'Home', artists: 'Artists', genres: 'Genres', eras: 'Eras', collections: 'Collections', charts: 'Charts', magazine: 'Magazine', discover: 'Discover' },
+  ko: { home: '홈', artists: '아티스트', genres: '장르관', eras: '시대관', collections: '컬렉션', charts: '차트관', magazine: '매거진', discover: '발견', shop: '장비샵' },
+  en: { home: 'Home', artists: 'Artists', genres: 'Genres', eras: 'Eras', collections: 'Collections', charts: 'Charts', magazine: 'Magazine', discover: 'Discover', shop: 'Shop' },
 };
 
 const state = {
@@ -934,6 +934,7 @@ async function renderHome() {
         <section class="panel"><div class="panel-head"><h2>1970s ~ 1990s 레전드 명곡</h2><a class="more-link" href="/eras" data-link="/eras">시대관 →</a></div>${marqueeShelfHtml(data.shelves.retro)}</section>
         <section class="panel"><div class="panel-head"><h2>🎬 영화음악 · 명작 OST</h2><a class="more-link" href="/charts?tab=genre&filter=Soundtrack%20%2F%20Instrumental" data-link="/charts?tab=genre&filter=Soundtrack%20%2F%20Instrumental">더 보기 →</a></div>${marqueeShelfHtml(data.shelves.movie_ost)}</section>
         <section class="panel"><div class="panel-head"><h2>국가별 · 글로벌 명곡</h2><a class="more-link" href="/discover?tab=trending" data-link="/discover?tab=trending">발견 →</a></div>${marqueeShelfHtml(data.shelves.global)}</section>
+        <section class="panel home-shop-banner"><div class="home-shop-inner"><div><h2>🎧 음악 장비 추천샵</h2><p>헤드폰 · 블루투스 스피커 · LP 턴테이블/CD · USB 마이크 8종을 OMP가 골라 링크를 확인했습니다. <small>(쿠팡 파트너스 활동의 일환으로 수수료를 제공받습니다)</small></p></div><a class="btn btn-accent" href="/shop" data-link="/shop">장비샵 보기 →</a></div></section>
       </div>
 
       <aside class="portal-side">
@@ -1574,10 +1575,11 @@ $('#mobileMenuBtn').addEventListener('click', () => $('#headerUserMenu').classLi
 $('#langToggleBtn').addEventListener('click', () => {
   state.lang = state.lang === 'ko' ? 'en' : 'ko';
   const dict = I18N[state.lang];
-  const links = document.querySelectorAll('.main-nav a');
-  // v4.6: 홈 링크 제거 → 남은 7개 메뉴 순서
-  const keys = ['artists', 'genres', 'eras', 'collections', 'charts', 'magazine', 'discover'];
-  links.forEach((a, i) => { if (keys[i]) a.textContent = dict[keys[i]]; });
+  // v5.1: 동적 내비게이션 메뉴 — data-nav-id 기준으로 번역
+  document.querySelectorAll('.main-nav a').forEach((a) => {
+    const id = a.dataset.navId || '';
+    if (dict[id]) a.textContent = dict[id];
+  });
   toast(`언어 슬롯 전환: ${state.lang.toUpperCase()}`);
 });
 $('#themeToggleBtn').addEventListener('click', () => { const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = next; localStorage.setItem('mp_theme', next); });
@@ -1779,9 +1781,33 @@ function resetHeaderHiddenClass() {
 (async function init() {
   const savedTheme = localStorage.getItem('mp_theme'); if (savedTheme) document.documentElement.dataset.theme = savedTheme;
   applyViewMode(getSavedViewMode());
-  try { const [me, st] = await Promise.all([api('/api/auth/me'), api('/api/settings')]); state.user = me.user; state.settings = st.settings || {}; state.auth = st.auth || {}; if (state.settings.site_name) { const bn = $('#brandSiteName'); if (bn) bn.textContent = state.settings.site_name; } } catch { state.user = null; }
+  // v5.1 성능: 캐시된 공용 설정(/api/settings)을 서버 응답보다 먼저 즉시 적용 (localStorage SWR)
+  const cachedSt = swrRead('/api/settings');
+  if (cachedSt && cachedSt.settings) { state.settings = cachedSt.settings; state.auth = cachedSt.auth || {}; applyNavMenu(); }
+  // /api/auth/me 와 /api/settings 는 동시 호출 — 설정 응답은 첫 화면을 블로킹하지 않는다
+  const pMe = api('/api/auth/me').catch(() => ({ user: null }));
+  const pSt = api('/api/settings').then((st) => {
+    state.settings = st.settings || {}; state.auth = st.auth || {};
+    swrWrite('/api/settings', st);
+    if (state.settings.site_name) { const bn = $('#brandSiteName'); if (bn) bn.textContent = state.settings.site_name; }
+    applyNavMenu();
+    return st;
+  }).catch(() => null);
   applyRadioModeUi();
-  updateNavAuth(); await renderRoute();
+  const path0 = location.pathname;
+  const needsUserFirst = ['/admin', '/account', '/messages', '/my-music', '/write', '/login', '/register', '/eras'].some((p) => path0 === p || path0.startsWith(p + '/'))
+    || path0.startsWith('/song/') || path0.startsWith('/board/') || path0.startsWith('/member/');
+  if (needsUserFirst) {
+    const me = await pMe; state.user = me.user || null; updateNavAuth();
+    await renderRoute();
+  } else {
+    // 공개 페이지(홈·차트·컬렉션·장르·아티스트·발견·검색·장비샵 등)는 본문 API 를 /api/auth/me 와 병렬로 시작
+    const routeP = renderRoute();
+    const me = await pMe; state.user = me.user || null; updateNavAuth();
+    await routeP;
+  }
+  pSt.then((st) => { if (st) applyNavMenu(); });
+  initNoticeStripAndPopup();
 })();
 
 // =====================================================================
@@ -2259,13 +2285,16 @@ async function renderAdmin(params) {
 
   const tabs = [
     ['dashboard', '대시보드'],
+    ['analytics', '방문자·통계'],
     ['settings', '환경설정'],
     ['members', '회원 관리'],
-    ['boards', '게시판·매거진 관리'],
+    ['boards', '게시판·메뉴 관리'],
     ['content', '음악 콘텐츠 관리'],
+    ['banners', '배너·팝업·공지'],
+    ['shop', '장비샵 관리'],
+    ['integrations', '외부 키·광고 설정'],
     ['tools', '도구·자동화'],
-    ['security', '신고·문의·보안'],
-    ['shop', '쇼핑몰 관리 (예약)'],
+    ['security', '보안·금칙어·백업'],
   ];
 
   root().innerHTML = `<div class="admin-shell"><aside class="admin-sidebar"><h2>관리자 센터 (G7)</h2>${tabs.map(([id, label]) => `<button type="button" class="admin-nav-btn ${tab === id ? 'active' : ''}" data-atab="${id}">${label}</button>`).join('')}</aside><div id="adminMain" class="panel"><div class="loading-box">불러오는 중...</div></div></div>`;
@@ -2275,6 +2304,8 @@ async function renderAdmin(params) {
   if (tab === 'dashboard') {
     const { counts: c } = await api('/api/admin/dashboard');
     main.innerHTML = `<h2>대시보드</h2><div class="kpi-grid"><div class="kpi-card"><strong>${c.songs}</strong><span>등록 곡</span></div><div class="kpi-card"><strong>${c.artists}</strong><span>아티스트</span></div><div class="kpi-card"><strong>${c.members}</strong><span>회원 수</span></div><div class="kpi-card"><strong>${c.magazine_posts}</strong><span>매거진 글</span></div><div class="kpi-card"><strong>${c.eras}</strong><span>연도 스토리</span></div><div class="kpi-card"><strong>${c.total_views.toLocaleString()}</strong><span>총 조회수</span></div><div class="kpi-card"><strong>${c.comments}</strong><span>댓글</span></div><div class="kpi-card"><strong>${c.pending_posts}</strong><span>승인 대기 글</span></div><div class="kpi-card"><strong>${c.pending_reports}</strong><span>미처리 신고</span></div><div class="kpi-card"><strong>${c.pending_inquiries}</strong><span>미답변 문의</span></div><div class="kpi-card"><strong>${c.new_members_7d}</strong><span>최근 7일 가입</span></div><div class="kpi-card"><strong>${c.messages}</strong><span>쪽지</span></div><div class="kpi-card"><strong>${c.broken_videos}</strong><span>점검 필요 영상</span></div></div>`;
+  } else if (tab === 'analytics') {
+    await renderAdminAnalytics(main);
   } else if (tab === 'settings') {
     const { settings: s } = await api('/api/admin/settings');
     main.innerHTML = `<h2>환경설정 (D1 site_settings)</h2><form id="settingsForm" class="stack-form" style="max-width:560px;">
@@ -2353,6 +2384,8 @@ async function renderAdmin(params) {
       try { await api(`/api/admin/member-reports/${b.dataset.mr}`, { method: 'PATCH', body: JSON.stringify({ status: b.dataset.val }) }); toast('회원 신고 처리 완료'); renderAdmin(params); } catch (err) { toast(err.message); }
     }));
   } else if (tab === 'boards') {
+    await renderAdminBoards(main, params);
+  } else if (tab === 'boards__legacy') {
     const [{ boards }, { posts }] = await Promise.all([api('/api/boards'), api(`/api/admin/posts?limit=60${statusFilter ? `&wr_status=${encodeURIComponent(statusFilter)}` : ''}`)]);
     main.innerHTML = `<h2>게시판·매거진 관리 (스킨 · 승인제 · 권한)</h2>
       <p style="font-size:12px; color:var(--muted); margin-top:0;">권한 안내: <strong>1=전체</strong> / <strong>2=회원</strong> / <strong>10=관리자</strong></p>
@@ -2387,7 +2420,15 @@ async function renderAdmin(params) {
       <div class="story-box"><h3>CSV / JSON 일괄 등록 (따옴표·쉼표 안전 파서)</h3><form id="impForm" class="stack-form"><div class="two-col"><select id="impBo"><option value="music">music</option>${MAGAZINE_BOARDS.map((b) => `<option value="${b.id}">${b.label}</option>`).join('')}</select><select id="impFmt"><option value="csv">CSV</option><option value="json">JSON</option></select></div><textarea id="impData" rows="5" placeholder="wr_subject,wr_artist,ca_name,wr_youtube_id,release_year"></textarea><button class="btn btn-primary">일괄 가져오기</button></form><p id="impRes" style="font-size:13px; color:var(--muted);"></p></div>`;
     $('#btnCheckYt').addEventListener('click', async () => { $('#ytRes').textContent = '점검 중...'; const r = await api('/api/admin/check-youtube', { method: 'POST' }); $('#ytRes').textContent = `완료: ${r.checked.length}건 중 깨진 영상 ${r.checked.filter((x) => x.status === 'broken').length}건`; });
     $('#impForm').addEventListener('submit', async (e) => { e.preventDefault(); const fmt = $('#impFmt').value; const raw = $('#impData').value.trim(); const payload = { bo_table: $('#impBo').value, ...(fmt === 'csv' ? { format: 'csv', data: raw } : { format: 'json', items: JSON.parse(raw) }) }; const r = await api('/api/admin/import', { method: 'POST', body: JSON.stringify(payload) }); $('#impRes').textContent = `등록: ${r.inserted}건 / 건너뜀: ${r.skipped || 0}건`; toast(`등록 ${r.inserted}건 완료`); });
+  } else if (tab === 'banners') {
+    await renderAdminBanners(main);
+  } else if (tab === 'shop') {
+    await renderAdminShop(main);
+  } else if (tab === 'integrations') {
+    await renderAdminIntegrations(main);
   } else if (tab === 'security') {
+    await renderAdminSecurity(main);
+  } else if (tab === 'security__legacy') {
     const [rep, inq, bw, logs] = await Promise.all([
       api('/api/admin/reports'),
       api('/api/admin/inquiries'),
@@ -2413,7 +2454,7 @@ async function renderAdmin(params) {
     main.querySelectorAll('[data-saveans]').forEach((b) => b.addEventListener('click', async () => { const id = b.dataset.saveans; const ans = main.querySelector(`[data-ans="${CSS.escape(id)}"]`).value.trim(); await api(`/api/admin/inquiries/${id}`, { method: 'PATCH', body: JSON.stringify({ answer: ans }) }); toast('답변 저장 완료'); renderAdmin(params); }));
     $('#bwForm').addEventListener('submit', async (e) => { e.preventDefault(); await api('/api/admin/banned-words', { method: 'POST', body: JSON.stringify({ word: $('#bwWord').value.trim() }) }); toast('금칙어 추가 완료'); renderAdmin(params); });
     main.querySelectorAll('[data-delbw]').forEach((b) => b.addEventListener('click', async () => { await api(`/api/admin/banned-words/${b.dataset.delbw}`, { method: 'DELETE' }); renderAdmin(params); }));
-  } else if (tab === 'shop') {
+  } else if (tab === 'shop__legacy') {
     main.innerHTML = `<h2>쇼핑몰 관리 (추후 영카트형 확장 예약)</h2><p style="color:var(--muted);">현재 <code>shop_enabled=0</code> 상태이므로 사용자 UI에는 노출되지 않습니다.</p><div class="story-box"><ul><li><code>shop_products</code> / <code>shop_cart</code> / <code>shop_orders</code> 스키마 준비 완료</li><li>추후 연동 예정: 쿠폰·포인트 결제 훅, 토스페이먼츠 / 포트원 / Stripe API</li></ul></div>`;
   }
 }
@@ -2431,6 +2472,7 @@ function renderSitemap() {
       ['/artists', '아티스트관', 'ㄱ~ㅎ · A~Z 색인과 아티스트별 대표곡'],
       ['/discover', '발견', '추천 · 인기 급상승 · 태그 · 논스톱 모음'],
       ['/search', '통합 검색', '곡 · 아티스트 · 태그 검색'],
+      ['/shop', '음악 장비 추천샵', '헤드폰 · 블루투스 스피커 · 턴테이블/CD · USB 마이크 (쿠팡 파트너스)'],
     ] },
     { title: '매거진', items: [
       ['/board/news', '음악 뉴스', '최신 음악계 소식, 페스티벌, 공연 이슈'],
@@ -2633,4 +2675,656 @@ async function renderRoute() {
     const activeHref = path.startsWith('/artist/') ? '/artists' : (path.startsWith('/board/') ? '/board/news' : (navMap[path] || ''));
     document.querySelectorAll('.main-nav a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === activeHref));
   } catch {}
+}
+
+// =====================================================================
+// v5.1: /shop 음악 장비 제휴샵 · 공지 띠/팝업 · 내비게이션 메뉴 · 성능(SWR·병렬 부팅)
+// =====================================================================
+
+// --- 성능: localStorage SWR 캐시 (공용 데이터 즉시 렌더 후 백그라운드 갱신) ---
+const SWR_PREFIX = 'omp_swr_v1:';
+function swrRead(path) { try { const raw = localStorage.getItem(SWR_PREFIX + path); return raw ? JSON.parse(raw) : null; } catch { return null; } }
+function swrWrite(path, data) { try { localStorage.setItem(SWR_PREFIX + path, JSON.stringify(data)); } catch {} }
+
+// --- 상단 내비게이션 메뉴 (site_settings.nav_menu) ---
+const DEFAULT_NAV_MENU_CLIENT = [
+  { id: 'artists', label: '아티스트', href: '/artists', visible: true, order: 1 },
+  { id: 'genres', label: '장르관', href: '/genres', visible: true, order: 2 },
+  { id: 'eras', label: '시대관', href: '/eras', visible: true, order: 3 },
+  { id: 'collections', label: '컬렉션', href: '/collections', visible: true, order: 4 },
+  { id: 'charts', label: '차트관', href: '/charts', visible: true, order: 5 },
+  { id: 'magazine', label: '매거진', href: '/board/news', visible: true, order: 6 },
+  { id: 'discover', label: '발견', href: '/discover', visible: true, order: 7 },
+  { id: 'shop', label: '장비샵', href: '/shop', visible: false, order: 8 },
+];
+function navMenuItems() {
+  let raw = state.settings && state.settings.nav_menu;
+  let arr = null;
+  if (Array.isArray(raw)) arr = raw;
+  else if (typeof raw === 'string' && raw.trim()) { try { arr = JSON.parse(raw); } catch { arr = null; } }
+  if (!Array.isArray(arr) || !arr.length) arr = DEFAULT_NAV_MENU_CLIENT;
+  return arr.map((it, i) => ({
+    id: String(it.id || `m${i}`),
+    label: String(it.label || ''),
+    href: String(it.href || '/'),
+    visible: !(it.visible === false || it.visible === 0 || it.visible === '0'),
+    order: Number(it.order ?? i + 1),
+  })).sort((a, b) => a.order - b.order || String(a.id).localeCompare(String(b.id)));
+}
+function applyNavMenu() {
+  const nav = document.querySelector('.main-nav');
+  if (!nav) return;
+  const items = navMenuItems().filter((it) => it.visible && it.label && it.href);
+  if (!items.length) return;
+  nav.innerHTML = items.map((it) => `<a href="${esc(it.href)}" data-link="${esc(it.href)}" data-nav-id="${esc(it.id)}">${esc(it.label)}</a>`).join('');
+  try {
+    const path = location.pathname;
+    const navMap = { '/': '/', '/charts': '/charts', '/artists': '/artists', '/genres': '/genres', '/eras': '/eras', '/collections': '/collections', '/discover': '/discover', '/shop': '/shop' };
+    const activeHref = path.startsWith('/artist/') ? '/artists' : (path.startsWith('/board/') ? '/board/news' : (navMap[path] || ''));
+    nav.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === activeHref));
+  } catch {}
+}
+
+// --- 방문 기록 (비동기 · 화면 렌더를 블로킹하지 않음) ---
+function trackPageView(path) {
+  try {
+    if (!path || path.startsWith('/admin') || path.startsWith('/api/')) return;
+    fetch('/api/pageview', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) }).catch(() => {});
+  } catch {}
+}
+
+// --- /shop 음악 장비 제휴샵 ---
+const SHOP_DISCLOSURE_DEFAULT = '이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.';
+const SHOP_PRICE_NOTICE_DEFAULT = '가격·재고·평점은 확인 시점 기준이며 변동될 수 있습니다.';
+const SHOP_CATEGORY_LABELS = {
+  headphones: '🎧 헤드폰/이어폰',
+  speakers: '🔊 블루투스 스피커',
+  player: '💿 턴테이블/CD',
+  microphones: '🎙️ USB 마이크',
+};
+function shopPriceFmt(n) { return `${Number(n || 0).toLocaleString('ko-KR')}원`; }
+function shopCardHtml(it) {
+  const img = it.image_url || '';
+  const catLabel = it.category_label || SHOP_CATEGORY_LABELS[it.category] || it.category || '';
+  return `<article class="shop-card" data-shop-item data-shop-cat="${esc(it.category)}" data-shop-id="${it.si_id}">
+    <div class="shop-thumb-wrap">${img ? `<img class="shop-thumb" src="${esc(img)}" alt="${esc(it.name)}" loading="lazy" decoding="async" />` : '<div class="shop-thumb shop-thumb-empty">🎵</div>'}</div>
+    <div class="shop-card-body">
+      <span class="shop-cat-pill">${esc(catLabel)}</span>
+      <h3 class="shop-name">${esc(it.name)}</h3>
+      <div class="shop-price-row"><strong class="shop-price">${shopPriceFmt(it.price)}</strong>${it.delivery ? `<span class="shop-delivery">${esc(it.delivery)}</span>` : ''}</div>
+      ${it.price_note ? `<div class="shop-price-note">${esc(it.price_note)}</div>` : ''}
+      <div class="shop-rating"><span class="shop-star">★</span> <strong>${Number(it.rating || 0).toFixed(1)}</strong> · 리뷰 ${Number(it.review_count || 0).toLocaleString('ko-KR')}개</div>
+      <p class="shop-tagline">${esc(it.tagline || '')}</p>
+      <a class="shop-buy-btn" href="${esc(it.affiliate_url)}" target="_blank" rel="noopener noreferrer sponsored">쿠팡에서 보기 ↗</a>
+      <div class="shop-price-notice-sm">※ 가격·재고는 확인 시점 기준 변동될 수 있음</div>
+    </div>
+  </article>`;
+}
+async function renderShop(params) {
+  const data = await api('/api/shop');
+  const items = data.items || [];
+  const cats = data.categories || [];
+  const disclosure = data.disclosure || SHOP_DISCLOSURE_DEFAULT;
+  const priceNotice = data.price_notice || SHOP_PRICE_NOTICE_DEFAULT;
+  const sel = params.get('cat') || 'all';
+  const chip = (key, label, count) => `<button type="button" class="shop-chip ${sel === key ? 'active' : ''}" data-shop-cat="${esc(key)}">${esc(label)}<span class="shop-chip-n">${count}</span></button>`;
+  const chips = [chip('all', '전체', items.length), ...cats.map((c) => chip(c.key, c.label, c.count))].join('');
+  root().innerHTML = `<div class="panel shop-page">
+    <div class="shop-head">
+      <div><h1 class="shop-title">🎧 음악 장비 추천샵</h1><p class="shop-sub">OMP가 직접 골라 링크를 확인한 음악 장비 ${items.length}종입니다. 구매는 쿠팡에서 바로 이어집니다.</p></div>
+      <span class="pill">쿠팡 파트너스</span>
+    </div>
+    <div class="shop-disclosure" data-shop-disclosure="top">${esc(disclosure)}</div>
+    <p class="shop-notice">※ ${esc(priceNotice)} 가격·재고는 쿠팡에서 확인해 주세요.</p>
+    <div class="shop-chips" role="tablist" aria-label="카테고리 필터">${chips}</div>
+    <div id="shopGrid" class="shop-grid">${items.map(shopCardHtml).join('') || '<p class="shop-empty">등록된 상품이 없습니다.</p>'}</div>
+    <div class="shop-disclosure" data-shop-disclosure="bottom">${esc(disclosure)}</div>
+  </div>`;
+  const apply = (key) => {
+    root().querySelectorAll('[data-shop-cat][role], .shop-chip').forEach((b) => b.classList.toggle('active', b.dataset.shopCat === key));
+    root().querySelectorAll('#shopGrid [data-shop-item]').forEach((el) => {
+      const show = key === 'all' || el.dataset.shopCat === key;
+      el.hidden = !show; el.classList.toggle('hidden', !show);
+    });
+    const u = new URL(location.href);
+    if (key === 'all') u.searchParams.delete('cat'); else u.searchParams.set('cat', key);
+    history.replaceState({}, '', u.pathname + u.search);
+  };
+  root().querySelectorAll('.shop-chip').forEach((b) => b.addEventListener('click', () => apply(b.dataset.shopCat)));
+  if (sel !== 'all') apply(sel);
+}
+
+// --- 공지 띠 배너 · 공지 팝업 ---
+const POPUP_HIDE_PREFIX = 'omp_popup_hide_';
+let noticePopupQueue = [];
+let noticePopupIdx = 0;
+function kstTodayStr() { try { return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); } catch { return ''; } }
+async function initNoticeStripAndPopup() {
+  try {
+    // 관리자 센터에서는 공지 띠·팝업을 띄우지 않는다 (관리 화면 가림 방지)
+    if (location.pathname.startsWith('/admin')) { renderNoticeStrip(null); closeNoticePopup(); return; }
+    const data = await api('/api/banners');
+    renderNoticeStrip(data.strip || null);
+    const today = kstTodayStr();
+    const popups = (data.popups || []).filter((p) => { try { return localStorage.getItem(POPUP_HIDE_PREFIX + p.bn_id) !== today; } catch { return true; } });
+    noticePopupQueue = popups; noticePopupIdx = 0;
+    showNextNoticePopup();
+  } catch {}
+}
+function renderNoticeStrip(strip) {
+  const host = $('#noticeStrip');
+  if (!host) return;
+  if (!strip || !(strip.bn_title || strip.bn_content)) { host.hidden = true; host.classList.add('hidden'); host.innerHTML = ''; return; }
+  const text = strip.bn_title || strip.bn_content;
+  const isExt = /^https?:/.test(strip.bn_link || '');
+  const inner = strip.bn_link
+    ? `<a href="${esc(strip.bn_link)}" ${isExt ? 'target="_blank" rel="noopener"' : `data-link="${esc(strip.bn_link)}"`}>${esc(text)} ${strip.bn_link_label ? `<strong>${esc(strip.bn_link_label)} →</strong>` : '→'}</a>`
+    : `<span>${esc(text)}</span>`;
+  host.innerHTML = `<div class="notice-strip-inner"><span class="notice-strip-badge">공지</span>${inner}</div>`;
+  host.hidden = false; host.classList.remove('hidden');
+}
+function closeNoticePopup() { const el = $('#noticePopup'); if (el) { el.hidden = true; el.classList.add('hidden'); el.innerHTML = ''; } }
+function showNextNoticePopup() {
+  const el = $('#noticePopup');
+  if (!el) return;
+  while (noticePopupIdx < noticePopupQueue.length) {
+    const p = noticePopupQueue[noticePopupIdx];
+    noticePopupIdx += 1;
+    if (!p || !(p.bn_title || p.bn_content)) continue;
+    const isExt = /^https?:/.test(p.bn_link || '');
+    const linkHtml = p.bn_link ? `<a class="btn btn-accent notice-popup-link" href="${esc(p.bn_link)}" ${isExt ? 'target="_blank" rel="noopener"' : `data-link="${esc(p.bn_link)}"`} data-popup-link="1">${esc(p.bn_link_label || '자세히 보기')}</a>` : '';
+    el.innerHTML = `<div class="notice-popup-card" role="dialog" aria-modal="true" aria-label="${esc(p.bn_title || '공지')}">
+      <button type="button" class="notice-popup-close" data-popup-close="1" aria-label="닫기">✕</button>
+      <h2 class="notice-popup-title">${esc(p.bn_title || '공지사항')}</h2>
+      <div class="notice-popup-body">${esc(p.bn_content || '').replace(/\n/g, '<br/>')}</div>
+      <div class="notice-popup-actions">${linkHtml}<button type="button" class="btn" data-popup-hide="1">오늘 하루 보지 않기</button><button type="button" class="btn btn-accent" data-popup-close="1">닫기</button></div>
+    </div>`;
+    el.hidden = false; el.classList.remove('hidden');
+    el.querySelectorAll('[data-popup-close]').forEach((b) => b.addEventListener('click', () => { closeNoticePopup(); showNextNoticePopup(); }));
+    const hideBtn = el.querySelector('[data-popup-hide]');
+    if (hideBtn) hideBtn.addEventListener('click', () => { try { localStorage.setItem(POPUP_HIDE_PREFIX + p.bn_id, kstTodayStr()); } catch {} closeNoticePopup(); showNextNoticePopup(); });
+    el.querySelectorAll('[data-popup-link]').forEach((a) => a.addEventListener('click', () => { closeNoticePopup(); }));
+    return;
+  }
+  closeNoticePopup();
+}
+
+// =====================================================================
+// 관리자 v5.1 — 방문자 통계 / 게시판·메뉴 / 배너·팝업 / 장비샵 / 외부 키·광고 / 보안·백업
+// =====================================================================
+
+function svgBarChart(daily) {
+  const W = 720, H = 220, padL = 42, padR = 12, padT = 16, padB = 30;
+  const n = daily.length || 1;
+  const maxV = Math.max(10, ...daily.map((d) => Math.max(Number(d.views || 0), Number(d.visitors || 0))));
+  const innerW = W - padL - padR, innerH = H - padT - padB;
+  const step = innerW / n;
+  const barW = Math.max(4, Math.min(26, step * 0.55));
+  const y = (v) => padT + innerH - (v / maxV) * innerH;
+  const bars = daily.map((d, i) => {
+    const cx = padL + step * i + step / 2;
+    const vh = (Number(d.views || 0) / maxV) * innerH;
+    return `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(padT + innerH - vh).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, vh).toFixed(1)}" rx="3" fill="url(#ompBarGrad)"><title>${esc(d.date)} 페이지뷰 ${d.views} · 방문자 ${d.visitors}</title></rect>`;
+  }).join('');
+  const linePts = daily.map((d, i) => `${(padL + step * i + step / 2).toFixed(1)},${y(Number(d.visitors || 0)).toFixed(1)}`).join(' ');
+  const dots = daily.map((d, i) => `<circle cx="${(padL + step * i + step / 2).toFixed(1)}" cy="${y(Number(d.visitors || 0)).toFixed(1)}" r="3" fill="#22c55e"><title>${esc(d.date)} 방문자 ${d.visitors}</title></circle>`).join('');
+  const labels = daily.map((d, i) => (i % 2 === 0 || i === n - 1) ? `<text x="${(padL + step * i + step / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="#94a3b8">${esc(String(d.date).slice(5))}</text>` : '').join('');
+  const gridLines = [0, 0.5, 1].map((r) => { const gy = padT + innerH - r * innerH; return `<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" stroke="currentColor" stroke-opacity="0.14" stroke-width="1"/><text x="${padL - 6}" y="${gy + 3}" text-anchor="end" font-size="10" fill="#94a3b8">${Math.round(maxV * r)}</text>`; }).join('');
+  return `<svg class="adm-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="최근 14일 페이지뷰·방문자 추이" preserveAspectRatio="xMidYMid meet">
+    <defs><linearGradient id="ompBarGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#8b5cf6"/><stop offset="100%" stop-color="#6d28d9"/></linearGradient></defs>
+    ${gridLines}${bars}<polyline points="${linePts}" fill="none" stroke="#22c55e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>${dots}${labels}
+  </svg>`;
+}
+
+async function renderAdminAnalytics(main) {
+  const d = await api('/api/admin/analytics');
+  const s = d.summary || {};
+  const totals = d.totals_14d || { views: 0, visitors: 0 };
+  const today = d.today_stats || { views: 0, visitors: 0 };
+  const songScore = (p) => Number(p.wr_hit || 0) + Number(p.play_count || 0) * 2;
+  const maxSong = Math.max(1, ...(d.top_songs || []).map(songScore));
+  const genreTotal = Math.max(1, (d.genres || []).reduce((a, g) => a + Number(g.cnt || 0), 0));
+  const postTotal = Math.max(1, Number(s.total_posts || 0));
+  main.innerHTML = `<h2>방문자 · 인기곡 통계 대시보드</h2>
+    <p class="adm-note">최근 14일 (${esc(d.range?.from || '')} ~ ${esc(d.range?.to || '')}, KST) · D1 <code>page_views</code> / <code>search_logs</code> / <code>posts</code> / <code>members</code> 집계</p>
+    <div class="kpi-grid">
+      <div class="kpi-card"><strong>${Number(today.views || 0).toLocaleString()}</strong><span>오늘 페이지뷰</span></div>
+      <div class="kpi-card"><strong>${Number(today.visitors || 0).toLocaleString()}</strong><span>오늘 방문자</span></div>
+      <div class="kpi-card"><strong>${Number(totals.views || 0).toLocaleString()}</strong><span>14일 페이지뷰</span></div>
+      <div class="kpi-card"><strong>${Number(totals.visitors || 0).toLocaleString()}</strong><span>14일 방문자 합</span></div>
+      <div class="kpi-card"><strong>${Number(s.new_members_7d || 0).toLocaleString()}</strong><span>신규 가입 (7일)</span></div>
+      <div class="kpi-card"><strong>${Number(s.new_members_30d || 0).toLocaleString()}</strong><span>신규 가입 (30일)</span></div>
+      <div class="kpi-card"><strong>${Number(s.total_members || 0).toLocaleString()}</strong><span>전체 회원</span></div>
+      <div class="kpi-card"><strong>${Number(s.posts_7d || 0).toLocaleString()}</strong><span>신규 게시글 (7일)</span></div>
+      <div class="kpi-card"><strong>${Number(s.total_posts || 0).toLocaleString()}</strong><span>전체 게시글</span></div>
+      <div class="kpi-card"><strong>${Number(s.comments_7d || 0).toLocaleString()}</strong><span>신규 댓글 (7일)</span></div>
+      <div class="kpi-card"><strong>${Number(s.total_comments || 0).toLocaleString()}</strong><span>전체 댓글</span></div>
+      <div class="kpi-card"><strong>${Number(s.total_views || 0).toLocaleString()}</strong><span>누적 조회수</span></div>
+    </div>
+    <div class="adm-chart-box">
+      <div class="adm-chart-legend"><span class="lg-bars">▮ 페이지뷰</span><span class="lg-line">— 방문자(고유)</span></div>
+      ${svgBarChart(d.daily || [])}
+    </div>
+    <div class="adm-two-col">
+      <section class="story-box"><h3>🎵 인기 곡 TOP 10 <small class="muted">(조회수 + 재생수×2)</small></h3>
+        <ol class="adm-rank-list">${(d.top_songs || []).map((p, i) => `<li><span class="adm-rank-num">${i + 1}</span><a href="/song/${p.wr_id}" data-link="/song/${p.wr_id}">${esc(p.wr_subject)}</a><small class="muted">${esc(p.wr_artist || '')} · 조회 ${Number(p.wr_hit || 0).toLocaleString()} · 재생 ${Number(p.play_count || 0).toLocaleString()}</small><span class="adm-bar" style="width:${Math.max(4, Math.round((songScore(p) / maxSong) * 100))}%"></span></li>`).join('') || '<li class="muted">데이터가 없습니다.</li>'}</ol>
+      </section>
+      <section class="story-box"><h3>🔍 인기 검색어 TOP 10 <small class="muted">(최근 30일)</small></h3>
+        <ol class="adm-rank-list">${(d.top_keywords || []).map((k, i) => `<li><span class="adm-rank-num">${i + 1}</span><strong>${esc(k.keyword)}</strong><small class="muted">${Number(k.cnt || 0).toLocaleString()}회</small></li>`).join('') || '<li class="muted">검색 기록이 없습니다.</li>'}</ol>
+      </section>
+    </div>
+    <div class="adm-two-col">
+      <section class="story-box"><h3>🎼 장르별 비중</h3>
+        ${(d.genres || []).map((g) => `<div class="adm-hbar-row"><span class="adm-hbar-label">${esc(g.name)}</span><div class="adm-hbar-track"><span class="adm-hbar-fill" style="width:${Math.max(2, Math.round((Number(g.cnt || 0) / genreTotal) * 100))}%"></span></div><span class="adm-hbar-val">${Number(g.cnt || 0)}곡 · ${Math.round((Number(g.cnt || 0) / genreTotal) * 100)}%</span></div>`).join('') || '<p class="muted">데이터가 없습니다.</p>'}
+      </section>
+      <section class="story-box"><h3>🗂 게시판별 게시글</h3>
+        ${(d.boards || []).map((b) => `<div class="adm-hbar-row"><span class="adm-hbar-label">${esc(b.name)}</span><div class="adm-hbar-track"><span class="adm-hbar-fill" style="width:${Math.max(2, Math.round((Number(b.cnt || 0) / postTotal) * 100))}%"></span></div><span class="adm-hbar-val">${Number(b.cnt || 0)}건</span></div>`).join('') || '<p class="muted">데이터가 없습니다.</p>'}
+      </section>
+    </div>`;
+}
+
+async function renderAdminBoards(main, params) {
+  const statusFilter = params.get('wr_status') || '';
+  const [{ boards }, { posts }, adminSettings] = await Promise.all([
+    api('/api/admin/boards'),
+    api(`/api/admin/posts?limit=60${statusFilter ? `&wr_status=${encodeURIComponent(statusFilter)}` : ''}`),
+    api('/api/admin/settings'),
+  ]);
+  let navItems = [];
+  try { navItems = JSON.parse(adminSettings.settings.nav_menu || '[]'); } catch { navItems = []; }
+  if (!Array.isArray(navItems) || !navItems.length) navItems = DEFAULT_NAV_MENU_CLIENT.slice();
+  navItems = navItems.slice().sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0));
+  main.innerHTML = `<h2>게시판 · 메뉴 관리</h2>
+    <h3>게시판 목록 (${boards.length}개)</h3>
+    <p class="adm-note">이름·설명·읽기/글쓰기 최소 레벨·스킨·승인제·숨김/노출·정렬 순서를 저장합니다. 숨김 게시판은 공개 목록에서 빠지고 글 목록도 비어 보입니다.</p>
+    <div class="table-scroll"><table class="data-table adm-boards-table"><thead><tr><th>ID</th><th>이름 / 설명</th><th>읽기/쓰기</th><th>스킨</th><th>승인제</th><th>숨김</th><th>순서</th><th>글</th><th>관리</th></tr></thead><tbody>${boards.map((b) => `<tr data-bo-row="${esc(b.bo_table)}">
+      <td><code>${esc(b.bo_table)}</code></td>
+      <td><input style="width:130px" data-bn="${esc(b.bo_table)}" value="${esc(b.bo_subject)}" placeholder="게시판 이름" aria-label="게시판 이름"/><input style="width:130px; margin-top:4px" data-bd="${esc(b.bo_table)}" value="${esc(b.bo_desc || '')}" placeholder="설명" aria-label="게시판 설명"/></td>
+      <td><input type="number" min="1" max="10" style="width:44px" data-br="${esc(b.bo_table)}" value="${b.bo_read_level}"/> / <input type="number" min="1" max="10" style="width:44px" data-bw="${esc(b.bo_table)}" value="${b.bo_write_level}"/></td>
+      <td><select data-skin="${esc(b.bo_table)}">${BOARD_SKINS.map((s) => `<option value="${s.id}" ${(b.bo_skin || 'list') === s.id ? 'selected' : ''}>${s.id}</option>`).join('')}</select></td>
+      <td><select data-ap="${esc(b.bo_table)}"><option value="0" ${!b.bo_use_approval ? 'selected' : ''}>즉시</option><option value="1" ${b.bo_use_approval ? 'selected' : ''}>승인제</option></select></td>
+      <td><select data-hd="${esc(b.bo_table)}"><option value="0" ${!Number(b.bo_hidden) ? 'selected' : ''}>노출</option><option value="1" ${Number(b.bo_hidden) ? 'selected' : ''}>숨김</option></select></td>
+      <td><input type="number" style="width:52px" data-ord="${esc(b.bo_table)}" value="${Number(b.bo_order || 0)}"/></td>
+      <td>${Number(b.post_count || 0)}</td>
+      <td><button type="button" class="btn btn-accent" data-savebo="${esc(b.bo_table)}">저장</button>${b.bo_table !== 'music' ? ` <button type="button" class="btn btn-danger" data-delbo="${esc(b.bo_table)}">삭제</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+    <h3>새 게시판 추가</h3>
+    <form id="newBoardForm" class="stack-form" style="max-width:620px; margin-bottom:16px;">
+      <div class="two-col"><input id="nbId" placeholder="ID (영문소문자-하이픈)" required/><input id="nbName" placeholder="게시판 이름" required/></div>
+      <input id="nbDesc" placeholder="게시판 설명 (선택)"/>
+      <input id="nbCats" placeholder="분류 (| 구분)" value="일반|추천"/>
+      <div class="two-col"><select id="nbSkin">${BOARD_SKINS.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}</select><select id="nbAp"><option value="0">즉시 게시</option><option value="1">승인제</option></select></div>
+      <div class="two-col"><input id="nbRead" type="number" min="1" max="10" value="1" placeholder="읽기 최소 레벨"/><input id="nbWrite" type="number" min="1" max="10" value="10" placeholder="글쓰기 최소 레벨"/></div>
+      <button class="btn btn-primary">게시판 추가</button></form>
+    <h3>상단 내비게이션 메뉴 (노출/숨김 · 이름 · 순서)</h3>
+    <p class="adm-note">메뉴 이름·링크·순서·노출을 바꾸면 사이트 상단 메뉴에 즉시 반영됩니다. 모바일 한 줄에는 7개까지가 가장 깔끔합니다(장비샵은 기본 숨김 — 노출로 바꾸면 메뉴에 추가).</p>
+    <form id="navMenuForm" class="stack-form" style="max-width:760px; margin-bottom:18px;">
+      <div class="table-scroll"><table class="data-table adm-nav-table"><thead><tr><th>ID</th><th>이름</th><th>링크</th><th>노출</th><th>순서</th></tr></thead><tbody>${navItems.map((n, i) => `<tr>
+        <td><code>${esc(n.id || `m${i}`)}</code></td>
+        <td><input style="width:110px" data-nv-label="${i}" value="${esc(n.label || '')}"/></td>
+        <td><input style="width:130px" data-nv-href="${i}" value="${esc(n.href || '')}"/></td>
+        <td><select data-nv-visible="${i}"><option value="1" ${!(n.visible === false || n.visible === 0 || n.visible === '0') ? 'selected' : ''}>노출</option><option value="0" ${n.visible === false || n.visible === 0 || n.visible === '0' ? 'selected' : ''}>숨김</option></select></td>
+        <td><input type="number" style="width:56px" data-nv-order="${i}" value="${Number(n.order ?? i + 1)}"/></td></tr>`).join('')}</tbody></table></div>
+      <button class="btn btn-accent" type="submit">내비게이션 메뉴 저장</button>
+    </form>
+    <h3>게시글 / 승인 대기 관리 (${posts.length})</h3>
+    <div class="sub-tabs" style="margin:0 0 8px;"><a class="idx-btn ${!statusFilter ? 'active' : ''}" href="/admin?tab=boards" data-link="/admin?tab=boards">전체</a><a class="idx-btn ${statusFilter === 'pending' ? 'active' : ''}" href="/admin?tab=boards&wr_status=pending" data-link="/admin?tab=boards&wr_status=pending">승인 대기</a><a class="idx-btn ${statusFilter === 'published' ? 'active' : ''}" href="/admin?tab=boards&wr_status=published" data-link="/admin?tab=boards&wr_status=published">공개</a><a class="idx-btn ${statusFilter === 'hidden' ? 'active' : ''}" href="/admin?tab=boards&wr_status=hidden" data-link="/admin?tab=boards&wr_status=hidden">숨김</a></div>
+    <div class="table-scroll"><table class="data-table"><thead><tr><th>게시판</th><th>제목</th><th>승인 상태</th><th>작업</th></tr></thead><tbody>${posts.map((p) => `<tr><td>${esc(p.bo_table)}</td><td><a href="/song/${p.wr_id}" data-link="/song/${p.wr_id}">${esc(p.wr_subject)}</a></td><td><span class="pill ${p.wr_status === 'pending' ? 'pill-warn' : ''}">${esc(p.wr_status)}</span></td><td>${p.wr_status !== 'published' ? `<button type="button" class="btn btn-accent" data-pst="${p.wr_id}" data-val="published">승인</button> ` : ''}${p.wr_status !== 'rejected' ? `<button type="button" class="btn" data-pst="${p.wr_id}" data-val="rejected">반려</button> ` : ''}<button type="button" class="btn" data-pst="${p.wr_id}" data-val="hidden">숨김</button> <button type="button" class="btn btn-danger" data-delp="${p.wr_id}">삭제</button></td></tr>`).join('')}</tbody></table></div>`;
+  main.querySelectorAll('[data-savebo]').forEach((b) => b.addEventListener('click', async () => {
+    const id = b.dataset.savebo; const q = CSS.escape(id);
+    try {
+      await api(`/api/admin/boards/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({
+        bo_subject: main.querySelector(`[data-bn="${q}"]`).value,
+        bo_desc: main.querySelector(`[data-bd="${q}"]`).value,
+        bo_read_level: Number(main.querySelector(`[data-br="${q}"]`).value),
+        bo_write_level: Number(main.querySelector(`[data-bw="${q}"]`).value),
+        bo_skin: main.querySelector(`[data-skin="${q}"]`).value,
+        bo_use_approval: Number(main.querySelector(`[data-ap="${q}"]`).value),
+        bo_hidden: Number(main.querySelector(`[data-hd="${q}"]`).value),
+        bo_order: Number(main.querySelector(`[data-ord="${q}"]`).value),
+      }) });
+      toast(`${id} 저장 완료`); renderAdmin(params);
+    } catch (err) { toast(err.message); }
+  }));
+  main.querySelectorAll('[data-delbo]').forEach((b) => b.addEventListener('click', async () => { if (!confirm('게시판을 삭제할까요?')) return; await api(`/api/admin/boards/${encodeURIComponent(b.dataset.delbo)}`, { method: 'DELETE' }); renderAdmin(params); }));
+  $('#newBoardForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/admin/boards', { method: 'POST', body: JSON.stringify({ bo_table: $('#nbId').value.trim(), bo_subject: $('#nbName').value.trim(), bo_desc: $('#nbDesc').value.trim(), bo_categories: $('#nbCats').value.trim(), bo_skin: $('#nbSkin').value, bo_use_approval: Number($('#nbAp').value), bo_read_level: Number($('#nbRead').value || 1), bo_write_level: Number($('#nbWrite').value || 10) }) });
+      toast('게시판 추가 완료'); renderAdmin(params);
+    } catch (err) { toast(err.message); }
+  });
+  $('#navMenuForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const arr = navItems.map((n, i) => ({
+      id: n.id || `m${i}`,
+      label: main.querySelector(`[data-nv-label="${i}"]`).value.trim(),
+      href: main.querySelector(`[data-nv-href="${i}"]`).value.trim() || '/',
+      visible: main.querySelector(`[data-nv-visible="${i}"]`).value === '1',
+      order: Number(main.querySelector(`[data-nv-order="${i}"]`).value || i + 1),
+    }));
+    try {
+      const r = await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ nav_menu: JSON.stringify(arr) }) });
+      state.settings = r.settings || { ...state.settings, nav_menu: JSON.stringify(arr) };
+      swrWrite('/api/settings', { settings: state.settings, auth: state.auth });
+      applyNavMenu();
+      toast('내비게이션 메뉴 저장 완료'); renderAdmin(params);
+    } catch (err) { toast(err.message); }
+  });
+  main.querySelectorAll('[data-pst]').forEach((b) => b.addEventListener('click', async () => { await api(`/api/posts/${b.dataset.pst}/status`, { method: 'PATCH', body: JSON.stringify({ wr_status: b.dataset.val }) }); toast(`상태 변경: ${b.dataset.val}`); renderAdmin(params); }));
+  main.querySelectorAll('[data-delp]').forEach((b) => b.addEventListener('click', async () => { if (!confirm('삭제할까요?')) return; await api(`/api/posts/${b.dataset.delp}`, { method: 'DELETE' }); renderAdmin(params); }));
+}
+
+async function renderAdminBanners(main) {
+  const d = await api('/api/admin/banners');
+  const banners = d.banners || [];
+  const strip = banners.find((b) => b.bn_type === 'strip') || null;
+  const popups = banners.filter((b) => b.bn_type === 'popup');
+  const hero = d.hero_fixed || null;
+  main.innerHTML = `<h2>배너 · 팝업 · 공지 관리</h2>
+    <section class="story-box"><h3>🏠 홈 히어로 고정 곡 (오늘의 추천 명곡)</h3>
+      <p class="adm-note">고정 곡을 지정하면 홈 히어로가 그 곡으로 고정됩니다. 해제하면 기존 KST 날짜 시드 5곡 자동 롤링으로 돌아갑니다.</p>
+      <div class="adm-hero-fixed">${hero ? `<strong>${esc(hero.wr_subject)}</strong> <small class="muted">${esc(hero.wr_artist || '')} · #${hero.wr_id}</small> <button type="button" class="btn btn-danger" id="heroUnfixBtn">고정 해제</button>` : '<span class="muted">현재 고정 곡 없음 — KST 5곡 자동 롤링 중</span>'}</div>
+      <form id="heroFixForm" class="chat-start-form" style="margin-top:8px;"><input id="heroFixQ" placeholder="곡 제목·아티스트 검색"/><button class="btn" type="submit">검색</button></form>
+      <div id="heroFixResults" class="tag-cloud" style="margin-top:8px;"></div>
+    </section>
+    <section class="story-box"><h3>📢 상단 공지 띠 배너</h3>
+      <form id="stripForm" class="stack-form" style="max-width:640px;">
+        <select id="stripActive" aria-label="상단 공지 띠 ON/OFF"><option value="1" ${!strip || Number(strip.bn_active) ? 'selected' : ''}>ON (노출)</option><option value="0" ${strip && !Number(strip.bn_active) ? 'selected' : ''}>OFF</option></select>
+        <label>문구 <input id="stripTitle" value="${esc(strip?.bn_title || '')}" placeholder="예: 🎄 연말 댄스파티 시즌 — 새 소식 확인하기"/></label>
+        <div class="two-col"><input id="stripLink" value="${esc(strip?.bn_link || '')}" placeholder="링크 (https:// 또는 /, 선택)"/><input id="stripLinkLabel" value="${esc(strip?.bn_link_label || '')}" placeholder="링크 문구 (선택)"/></div>
+        <button class="btn btn-accent" type="submit">상단 공지 띠 저장</button>
+      </form></section>
+    <section class="story-box"><h3>🪟 긴급/이벤트 공지 팝업 (${popups.length}건)</h3>
+      <p class="adm-note">활성 팝업은 방문자에게 뜨며, 방문자는 「오늘 하루 보지 않기」로 당일 숨길 수 있습니다(localStorage).</p>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>#</th><th>제목</th><th>노출 기간</th><th>활성</th><th>순서</th><th>관리</th></tr></thead><tbody>${popups.map((p) => `<tr><td>${p.bn_id}</td><td><strong>${esc(p.bn_title)}</strong><br/><small class="muted">${esc(String(p.bn_content || '').slice(0, 60))}</small></td><td>${esc(p.bn_start_at || '상시')} ~ ${esc(p.bn_end_at || '상시')}</td><td><span class="pill ${Number(p.bn_active) ? '' : 'pill-warn'}">${Number(p.bn_active) ? 'ON' : 'OFF'}</span></td><td>${Number(p.bn_sort || 0)}</td><td><button type="button" class="btn" data-bn-toggle="${p.bn_id}" data-bn-active="${Number(p.bn_active) ? 0 : 1}">${Number(p.bn_active) ? 'OFF로' : 'ON으로'}</button> <button type="button" class="btn" data-bn-edit="${p.bn_id}">편집</button> <button type="button" class="btn btn-danger" data-bn-del="${p.bn_id}">삭제</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">등록된 팝업이 없습니다.</td></tr>'}</tbody></table></div>
+      <form id="popupForm" class="stack-form" style="max-width:680px; margin-top:12px;">
+        <input type="hidden" id="popupId"/>
+        <div class="two-col"><input id="popupTitle" placeholder="팝업 제목" required/><select id="popupActive" aria-label="팝업 활성"><option value="1">활성 ON</option><option value="0">비활성 OFF</option></select></div>
+        <textarea id="popupContent" rows="3" placeholder="팝업 내용 (줄바꿈 허용)"></textarea>
+        <div class="two-col"><input id="popupLink" placeholder="링크 (https:// 또는 /, 선택)"/><input id="popupLinkLabel" placeholder="버튼 문구 (예: 자세히 보기)"/></div>
+        <div class="two-col"><input id="popupStart" type="date" aria-label="노출 시작일"/><input id="popupEnd" type="date" aria-label="노출 종료일"/></div>
+        <div class="two-col"><input id="popupSort" type="number" value="0" placeholder="정렬 순서"/><button class="btn btn-primary" type="submit" id="popupSubmitBtn">팝업 추가</button></div>
+      </form></section>`;
+  $('#heroFixForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const q = $('#heroFixQ').value.trim();
+    if (!q) return;
+    try {
+      const r = await api(`/api/search/suggest?q=${encodeURIComponent(q)}`);
+      const songs = r.songs || [];
+      const box = $('#heroFixResults');
+      box.innerHTML = songs.map((s) => `<button type="button" class="idx-btn" data-hero-pick="${s.wr_id}" title="${esc(s.wr_artist || '')}">▶ ${esc(s.wr_subject)} <small>${esc(s.wr_artist || '')}</small></button>`).join('') || '<span class="muted">검색 결과가 없습니다.</span>';
+      box.querySelectorAll('[data-hero-pick]').forEach((b) => b.addEventListener('click', async () => {
+        try {
+          await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ hero_fixed_wr_id: Number(b.dataset.heroPick) }) });
+          toast('홈 히어로 고정 곡 지정 완료'); renderAdmin(new URLSearchParams('tab=banners'));
+        } catch (err) { toast(err.message); }
+      }));
+    } catch (err) { toast(err.message); }
+  });
+  const unfix = $('#heroUnfixBtn');
+  if (unfix) unfix.addEventListener('click', async () => {
+    try { await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ hero_fixed_wr_id: '' }) }); toast('고정 해제 — KST 5곡 자동 롤링으로 복귀'); renderAdmin(new URLSearchParams('tab=banners')); } catch (err) { toast(err.message); }
+  });
+  $('#stripForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = { bn_type: 'strip', bn_title: $('#stripTitle').value.trim(), bn_content: '', bn_link: $('#stripLink').value.trim(), bn_link_label: $('#stripLinkLabel').value.trim(), bn_active: Number($('#stripActive').value), bn_sort: 0 };
+    try {
+      if (strip) await api(`/api/admin/banners/${strip.bn_id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      else await api('/api/admin/banners', { method: 'POST', body: JSON.stringify(payload) });
+      toast('상단 공지 띠 저장 완료'); renderAdmin(new URLSearchParams('tab=banners'));
+    } catch (err) { toast(err.message); }
+  });
+  main.querySelectorAll('[data-bn-toggle]').forEach((b) => b.addEventListener('click', async () => {
+    try { await api(`/api/admin/banners/${b.dataset.bnToggle}`, { method: 'PATCH', body: JSON.stringify({ bn_active: Number(b.dataset.bnActive) }) }); toast('팝업 활성 상태 변경'); renderAdmin(new URLSearchParams('tab=banners')); } catch (err) { toast(err.message); }
+  }));
+  main.querySelectorAll('[data-bn-edit]').forEach((b) => b.addEventListener('click', () => {
+    const p = popups.find((x) => String(x.bn_id) === String(b.dataset.bnEdit)); if (!p) return;
+    $('#popupId').value = p.bn_id; $('#popupTitle').value = p.bn_title || ''; $('#popupContent').value = p.bn_content || '';
+    $('#popupLink').value = p.bn_link || ''; $('#popupLinkLabel').value = p.bn_link_label || '';
+    $('#popupStart').value = p.bn_start_at || ''; $('#popupEnd').value = p.bn_end_at || '';
+    $('#popupActive').value = Number(p.bn_active) ? '1' : '0'; $('#popupSort').value = Number(p.bn_sort || 0);
+    $('#popupSubmitBtn').textContent = '팝업 저장';
+    $('#popupForm').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }));
+  main.querySelectorAll('[data-bn-del]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('팝업을 삭제할까요?')) return;
+    try { await api(`/api/admin/banners/${b.dataset.bnDel}`, { method: 'DELETE' }); toast('팝업 삭제 완료'); renderAdmin(new URLSearchParams('tab=banners')); } catch (err) { toast(err.message); }
+  }));
+  $('#popupForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = $('#popupId').value;
+    const payload = { bn_type: 'popup', bn_title: $('#popupTitle').value.trim(), bn_content: $('#popupContent').value.trim(), bn_link: $('#popupLink').value.trim(), bn_link_label: $('#popupLinkLabel').value.trim(), bn_start_at: $('#popupStart').value, bn_end_at: $('#popupEnd').value, bn_active: Number($('#popupActive').value), bn_sort: Number($('#popupSort').value || 0) };
+    try {
+      if (id) await api(`/api/admin/banners/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      else await api('/api/admin/banners', { method: 'POST', body: JSON.stringify(payload) });
+      toast(id ? '팝업 저장 완료' : '팝업 추가 완료'); renderAdmin(new URLSearchParams('tab=banners'));
+    } catch (err) { toast(err.message); }
+  });
+}
+
+async function renderAdminShop(main) {
+  const d = await api('/api/admin/shop');
+  const items = d.items || [];
+  const catOpts = Object.entries(SHOP_CATEGORY_LABELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+  main.innerHTML = `<h2>장비샵 관리 (/shop) <a class="btn btn-accent" href="/shop" data-link="/shop" style="margin-left:8px;">/shop 미리보기 →</a></h2>
+    <p class="adm-note">공정위 고지: 「${esc(d.disclosure)}」 · 쿠팡 파트너스 ID <code>${esc(d.coupang_partner_id || '-')}</code> · 이미지는 repo <code>public/shop/파일명</code> 에 넣고 경로를 입력하세요(예: <code>/shop/01_qcy_h3s.jpg</code>).</p>
+    <div class="table-scroll"><table class="data-table adm-shop-table"><thead><tr><th>순서</th><th>상품</th><th>카테고리</th><th>가격</th><th>평점·리뷰</th><th>노출</th><th>관리</th></tr></thead><tbody>${items.map((it) => `<tr data-shop-row="${it.si_id}"><td><input type="number" style="width:56px" data-si-order="${it.si_id}" value="${Number(it.sort_order || 0)}" aria-label="노출 순서"/></td><td><strong>${esc(it.name)}</strong><br/><small class="muted">${esc(String(it.affiliate_url || '').slice(0, 46))}…</small></td><td>${esc(it.category_label || it.category)}</td><td>${Number(it.price || 0).toLocaleString()}원</td><td>★ ${Number(it.rating || 0).toFixed(1)} · ${Number(it.review_count || 0).toLocaleString()}</td><td><span class="pill ${Number(it.is_visible) ? '' : 'pill-warn'}">${Number(it.is_visible) ? '노출' : '숨김'}</span></td><td><button type="button" class="btn" data-si-toggle="${it.si_id}" data-si-vis="${Number(it.is_visible) ? 0 : 1}">${Number(it.is_visible) ? '숨김으로' : '노출로'}</button> <button type="button" class="btn" data-si-edit="${it.si_id}">편집</button> <button type="button" class="btn btn-danger" data-si-del="${it.si_id}">삭제</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">상품이 없습니다.</td></tr>'}</tbody></table></div>
+    <h3 style="margin-top:16px;">상품 추가 / 수정</h3>
+    <form id="shopForm" class="stack-form" style="max-width:720px;">
+      <input type="hidden" id="siId"/>
+      <label>상품명 <input id="siName" required placeholder="예: QCY H3S 무선 블루투스 헤드폰"/></label>
+      <div class="two-col"><select id="siCat" aria-label="카테고리">${catOpts}</select><input id="siSlug" placeholder="slug (선택 · 영문소문자-하이픈)"/></div>
+      <div class="two-col"><input id="siPrice" type="number" placeholder="가격 (원)" value="0"/><input id="siDelivery" placeholder="배송 (예: 로켓배송)"/></div>
+      <input id="siPriceNote" placeholder="가격 메모 (예: 정가 56,560원 · 쿠폰 할인)"/>
+      <div class="two-col"><input id="siRating" type="number" step="0.1" min="0" max="5" placeholder="평점 (4.7)" value="0"/><input id="siReviews" type="number" placeholder="리뷰 수" value="0"/></div>
+      <input id="siAffiliate" placeholder="제휴 링크 (https://link.coupang.com/a/...)" required/>
+      <div class="two-col"><input id="siImage" placeholder="이미지 경로 (/shop/01_qcy_h3s.jpg)"/><input id="siOrder" type="number" placeholder="노출 순서" value="0"/></div>
+      <textarea id="siTagline" rows="2" placeholder="한줄 추천 문구"></textarea>
+      <div class="two-col"><select id="siVisible" aria-label="노출 여부"><option value="1">노출</option><option value="0">숨김</option></select><button class="btn btn-primary" type="submit" id="siSubmitBtn">상품 추가</button></div>
+    </form>`;
+  main.querySelectorAll('[data-si-toggle]').forEach((b) => b.addEventListener('click', async () => {
+    try { await api(`/api/admin/shop/${b.dataset.siToggle}`, { method: 'PATCH', body: JSON.stringify({ is_visible: Number(b.dataset.siVis) }) }); toast('노출 상태 변경'); renderAdmin(new URLSearchParams('tab=shop')); } catch (err) { toast(err.message); }
+  }));
+  main.querySelectorAll('[data-si-del]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('상품을 삭제할까요?')) return;
+    try { await api(`/api/admin/shop/${b.dataset.siDel}`, { method: 'DELETE' }); toast('상품 삭제 완료'); renderAdmin(new URLSearchParams('tab=shop')); } catch (err) { toast(err.message); }
+  }));
+  main.querySelectorAll('[data-si-order]').forEach((inp) => inp.addEventListener('change', async () => {
+    try { await api(`/api/admin/shop/${inp.dataset.siOrder}`, { method: 'PATCH', body: JSON.stringify({ sort_order: Number(inp.value || 0) }) }); toast('노출 순서 저장'); } catch (err) { toast(err.message); }
+  }));
+  main.querySelectorAll('[data-si-edit]').forEach((b) => b.addEventListener('click', () => {
+    const it = items.find((x) => String(x.si_id) === String(b.dataset.siEdit)); if (!it) return;
+    $('#siId').value = it.si_id; $('#siName').value = it.name || ''; $('#siCat').value = it.category || 'headphones'; $('#siSlug').value = it.si_slug || '';
+    $('#siPrice').value = it.price || 0; $('#siDelivery').value = it.delivery || ''; $('#siPriceNote').value = it.price_note || '';
+    $('#siRating').value = it.rating || 0; $('#siReviews').value = it.review_count || 0; $('#siAffiliate').value = it.affiliate_url || '';
+    $('#siImage').value = it.image_url || ''; $('#siOrder').value = it.sort_order || 0; $('#siTagline').value = it.tagline || '';
+    $('#siVisible').value = Number(it.is_visible) ? '1' : '0'; $('#siSubmitBtn').textContent = '상품 저장';
+    $('#shopForm').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }));
+  $('#shopForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = $('#siId').value;
+    const payload = {
+      si_slug: $('#siSlug').value.trim(), category: $('#siCat').value, name: $('#siName').value.trim(), price: Number($('#siPrice').value || 0),
+      price_note: $('#siPriceNote').value.trim(), rating: Number($('#siRating').value || 0), review_count: Number($('#siReviews').value || 0),
+      delivery: $('#siDelivery').value.trim(), affiliate_url: $('#siAffiliate').value.trim(), image_url: $('#siImage').value.trim(),
+      tagline: $('#siTagline').value.trim(), sort_order: Number($('#siOrder').value || 0), is_visible: Number($('#siVisible').value),
+    };
+    try {
+      if (id) await api(`/api/admin/shop/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      else await api('/api/admin/shop', { method: 'POST', body: JSON.stringify(payload) });
+      toast(id ? '상품 저장 완료' : '상품 추가 완료'); renderAdmin(new URLSearchParams('tab=shop'));
+    } catch (err) { toast(err.message); }
+  });
+}
+
+async function renderAdminIntegrations(main) {
+  const d = await api('/api/admin/integrations');
+  const badge = (ok) => ok ? '<span class="pill pill-ok">● 연결됨</span>' : '<span class="pill pill-warn">○ 미설정</span>';
+  const oauthGuides = {
+    kakao: 'developers.kakao.com → 내 애플리케이션 → 카카오 로그인 활성화 → Redirect URI 등록 · 동의항목: 닉네임(필수), 카카오계정 이메일(선택)',
+    naver: 'developers.naver.com → Application → 사용 API 「네이버 로그인」 (회원이름·이메일·별명) → 서비스 URL + Callback URL 등록',
+    google: 'console.cloud.google.com → API 및 서비스 → OAuth 동의 화면 → 사용자 인증 정보 → OAuth 클라이언트 ID(웹) → 승인된 리디렉션 URI 등록',
+    facebook: 'developers.facebook.com → 내 앱 → Facebook 로그인 → 설정 → 유효한 OAuth 리디렉션 URI 등록 (scope: email,public_profile)',
+  };
+  const oauthCards = ['kakao', 'naver', 'google', 'facebook'].map((p) => {
+    const o = d.oauth[p] || {};
+    return `<div class="adm-int-card"><div class="adm-int-head"><strong>${esc(o.label || p)} OAuth</strong>${badge(o.configured)}</div>
+      <div class="adm-int-uri"><input class="adm-uri-input" id="uri-${p}" readonly value="${esc(o.redirect_uri || '')}" aria-label="${esc(o.label || p)} Redirect URI"/><button type="button" class="btn" data-copy-uri="uri-${p}">복사</button></div>
+      <div class="adm-int-keys">환경변수: ${(o.env_keys || []).map((k) => `<code>${esc(k)}</code>`).join(' ')} · Client ID ${o.client_id_set ? '설정됨' : '미설정'} / Secret ${o.client_secret_set ? '설정됨' : '미설정'}</div>
+      <p class="adm-int-guide">${esc(oauthGuides[p] || '')}</p></div>`;
+  }).join('');
+  const s = d.ads || {};
+  const sel = (id, v) => `<select id="${id}"><option value="1" ${v === '1' ? 'selected' : ''}>ON</option><option value="0" ${v !== '1' ? 'selected' : ''}>OFF</option></select>`;
+  main.innerHTML = `<h2>외부 키 · 광고 연동 상태</h2>
+    <p class="adm-note">보안상 시크릿 값은 화면·API에 절대 표시하지 않고 「연결됨/미설정」 상태만 보여줍니다. 키는 Cloudflare Workers → Settings → Variables and Secrets 에서 환경변수로 추가하세요(추가 후 재배포 시 즉시 적용).</p>
+    <h3>소셜 로그인 (OAuth 4종)</h3>
+    <div class="adm-int-grid">${oauthCards}</div>
+    <h3>봇 방지 · 메일 · 데이터 API</h3>
+    <div class="adm-int-grid">
+      <div class="adm-int-card"><div class="adm-int-head"><strong>Cloudflare Turnstile</strong>${badge(d.turnstile?.configured)}</div><div class="adm-int-keys">환경변수: ${(d.turnstile?.env_keys || []).map((k) => `<code>${esc(k)}</code>`).join(' ')} · Site Key ${d.turnstile?.site_key_set ? '설정됨' : '미설정'} / Secret ${d.turnstile?.secret_key_set ? '설정됨' : '미설정'}</div><p class="adm-int-guide">Cloudflare Dashboard → Turnstile → 사이트 추가 → 두 키를 환경변수에 등록하면 회원가입 위젯이 자동 활성화됩니다.</p></div>
+      <div class="adm-int-card"><div class="adm-int-head"><strong>Resend 이메일</strong>${badge(d.resend?.configured)}</div><div class="adm-int-keys">환경변수: ${(d.resend?.env_keys || []).map((k) => `<code>${esc(k)}</code>`).join(' ')} · 발신 주소 ${d.resend?.from_set ? '직접 설정됨' : '기본 OMP &lt;noreply@omp.kr&gt;'}</div><p class="adm-int-guide">비밀번호 재설정 링크 발송에 사용합니다.</p></div>
+      <div class="adm-int-card"><div class="adm-int-head"><strong>YouTube Data API v3</strong>${badge(d.youtube_api?.configured)}</div><div class="adm-int-keys">환경변수: ${(d.youtube_api?.env_keys || []).map((k) => `<code>${esc(k)}</code>`).join(' ')}</div><p class="adm-int-guide">곡 자동 수집·영상 점검용 무료 API 키(일 10,000유닛)입니다.</p></div>
+      <div class="adm-int-card"><div class="adm-int-head"><strong>카카오톡 공유 JS SDK</strong>${badge(d.kakao_js?.configured)}</div><div class="adm-int-keys">환경변수: ${(d.kakao_js?.env_keys || []).map((k) => `<code>${esc(k)}</code>`).join(' ')}</div><p class="adm-int-guide">JavaScript 키(32자 hex)를 넣으면 공유 버튼이 카카오톡 SDK 공유로 동작합니다.</p></div>
+      <div class="adm-int-card"><div class="adm-int-head"><strong>에이전트 입고 API</strong>${badge(d.agent_api?.configured)}</div><div class="adm-int-keys">환경변수: ${(d.agent_api?.env_keys || []).map((k) => `<code>${esc(k)}</code>`).join(' ')}</div><p class="adm-int-guide">POST /api/agent/ingest (X-Agent-Key) 일괄 입고용 키입니다.</p></div>
+    </div>
+    <h3>광고 · 수익 설정 (site_settings)</h3>
+    <form id="adsForm" class="stack-form" style="max-width:820px;">
+      <div class="adm-two-col">
+        <div class="story-box"><h4>Google AdSense</h4>
+          <label>사용 여부 ${sel('adEnabled', s.adsense_enabled)}</label>
+          <label>클라이언트 ID <input id="adClient" value="${esc(s.adsense_client || '')}" placeholder="ca-pub-XXXXXXXXXXXXXXXX"/></label>
+          <label>상단 슬롯 ID <input id="adSlotTop" value="${esc(s.adsense_slot_top || '')}" placeholder="1234567890"/></label>
+          <label>하단 슬롯 ID <input id="adSlotBottom" value="${esc(s.adsense_slot_bottom || '')}" placeholder="1234567890"/></label>
+        </div>
+        <div class="story-box"><h4>쿠팡 파트너스</h4>
+          <label>사용 여부 ${sel('cpEnabled', s.coupang_enabled)}</label>
+          <label>파트너 ID <input id="cpPartner" value="${esc(s.coupang_partner_id || '')}" placeholder="AF5728702"/></label>
+          <label>배너 ID <input id="cpBanner" value="${esc(s.coupang_banner_id || '')}" placeholder="배너 ID (선택)"/></label>
+          <h4 style="margin-top:12px">Google Analytics 4</h4>
+          <label>사용 여부 ${sel('gaEnabled', s.ga4_enabled)}</label>
+          <label>측정 ID <input id="gaId" value="${esc(s.ga4_id || '')}" placeholder="G-XXXXXXXXXX"/></label>
+        </div>
+      </div>
+      <button class="btn btn-accent" type="submit">광고 설정 저장</button>
+    </form>`;
+  main.querySelectorAll('[data-copy-uri]').forEach((b) => b.addEventListener('click', async () => {
+    const inp = document.getElementById(b.dataset.copyUri);
+    if (!inp) return;
+    try { await navigator.clipboard.writeText(inp.value); toast('복사했습니다.'); } catch { inp.select(); try { document.execCommand('copy'); toast('복사했습니다.'); } catch { toast('복사할 수 없습니다 — 직접 선택해 주세요.'); } }
+  }));
+  $('#adsForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({
+        adsense_enabled: $('#adEnabled').value, adsense_client: $('#adClient').value.trim(), adsense_slot_top: $('#adSlotTop').value.trim(), adsense_slot_bottom: $('#adSlotBottom').value.trim(),
+        coupang_enabled: $('#cpEnabled').value, coupang_partner_id: $('#cpPartner').value.trim(), coupang_banner_id: $('#cpBanner').value.trim(),
+        ga4_enabled: $('#gaEnabled').value, ga4_id: $('#gaId').value.trim(),
+      }) });
+      toast('광고 설정 저장 완료');
+    } catch (err) { toast(err.message); }
+  });
+}
+
+async function renderAdminSecurity(main) {
+  const [rep, inq, bw, logs, blocked] = await Promise.all([
+    api('/api/admin/reports'),
+    api('/api/admin/inquiries'),
+    api('/api/admin/banned-words'),
+    api('/api/admin/logs'),
+    api('/api/admin/blocked-ips'),
+  ]);
+  const reports = rep.reports || [];
+  const inquiries = inq.inquiries || [];
+  const words = bw.words || [];
+  const ips = blocked.blocked_ips || [];
+  main.innerHTML = `<h2>보안 · 금칙어 · 원클릭 백업</h2>
+    <section class="story-box"><h3>💾 원클릭 데이터 백업</h3>
+      <p class="adm-note">D1 핵심 테이블 8종(<code>boards · posts · artists · site_settings · shop_items · banners · blocked_ips · banned_words</code>)을 JSON 파일로 즉시 내려받습니다. 비밀번호 해시·세션 토큰·OAuth 시크릿·회원 개인정보 테이블은 포함하지 않습니다.</p>
+      <button type="button" class="btn btn-accent" id="btnBackup">⬇ JSON 백업 다운로드</button>
+    </section>
+    <h3>🚫 IP 차단 목록 (${ips.length}건)</h3>
+    <p class="adm-note">차단된 IP는 글쓰기·댓글·쪽지·회원가입 요청이 403으로 거부되고 감사 로그에 기록됩니다.</p>
+    <form id="ipForm" class="stack-form" style="max-width:520px; margin-bottom:10px;"><div class="two-col"><input id="ipAddr" placeholder="IP 주소 (예: 203.0.113.10)" required/><input id="ipReason" placeholder="사유 (선택)"/><button class="btn btn-primary">IP 차단 추가</button></div></form>
+    <div class="table-scroll"><table class="data-table"><thead><tr><th>#</th><th>IP</th><th>사유</th><th>등록</th><th>해제</th></tr></thead><tbody>${ips.map((x) => `<tr><td>${x.bi_id}</td><td><code>${esc(x.bi_ip)}</code></td><td>${esc(x.bi_reason || '')}</td><td>${esc(String(x.created_at).slice(0, 16))}</td><td><button type="button" class="btn btn-danger" data-delip="${x.bi_id}">차단 해제</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">차단된 IP가 없습니다.</td></tr>'}</tbody></table></div>
+    <h3 style="margin-top:18px;">신고 접수 (${reports.length}건)</h3>
+    <div class="table-scroll"><table class="data-table"><thead><tr><th>#</th><th>종류</th><th>대상</th><th>사유</th><th>신고자</th><th>일시</th><th>상태</th><th>처리</th></tr></thead><tbody>${reports.map((r) => `<tr><td>${r.rp_id}</td><td>${r.target_type === 'post' ? '글' : '댓글'}</td><td>${r.target_type === 'post' ? `<a href="/song/${r.target_id}" data-link="/song/${r.target_id}">${esc(r.target_label || ('#' + r.target_id))}</a>` : esc(r.target_label || ('#' + r.target_id))}</td><td>${esc(r.reason)}${r.detail ? `<br/><small style="color:var(--muted);">${esc(r.detail)}</small>` : ''}</td><td>${esc(r.reporter_nick || r.reporter_id)}</td><td>${esc(String(r.created_at).slice(0, 16))}</td><td><span class="pill ${r.status === 'pending' ? 'pill-warn' : ''}">${esc(r.status)}</span></td><td>${r.status === 'pending' ? `<button type="button" class="btn btn-accent" data-rep="${r.rp_id}" data-val="resolved">처리완료</button> <button type="button" class="btn" data-rep="${r.rp_id}" data-val="dismissed">기각</button>` : '—'}</td></tr>`).join('') || '<tr><td colspan="8" style="color:var(--muted);">신고가 없습니다.</td></tr>'}</tbody></table></div>
+    <h3 style="margin-top:18px;">문의 접수 (${inquiries.length}건)</h3>
+    <div class="table-scroll"><table class="data-table"><thead><tr><th>#</th><th>제목</th><th>문의자</th><th>일시</th><th>상태</th><th>답변</th></tr></thead><tbody>${inquiries.map((q) => `<tr><td>${q.iq_id}</td><td><strong>${esc(q.iq_subject)}</strong><div style="white-space:pre-wrap; font-size:12px; color:var(--muted);">${esc(q.iq_content)}</div></td><td>${esc(q.iq_name || '')}${q.iq_email ? `<br/><small>${esc(q.iq_email)}</small>` : ''}</td><td>${esc(String(q.created_at).slice(0, 16))}</td><td><span class="pill ${q.status === 'pending' ? 'pill-warn' : ''}">${esc(q.status)}</span></td><td><textarea rows="2" style="width:220px;" data-ans="${q.iq_id}" placeholder="답변 내용">${esc(q.answer || '')}</textarea><br/><button type="button" class="btn btn-accent" data-saveans="${q.iq_id}">답변 저장</button></td></tr>`).join('') || '<tr><td colspan="6" style="color:var(--muted);">문의가 없습니다.</td></tr>'}</tbody></table></div>
+    <h3 style="margin-top:18px;">금칙어 (${words.length}개) — 글·댓글·쪽지·채팅 작성 차단 + 감사 로그</h3>
+    <form id="bwForm" class="stack-form" style="max-width:420px; margin-bottom:10px;"><div class="two-col"><input id="bwWord" placeholder="금칙어 (댓글·글·쪽지에 차단)" required/><button class="btn btn-primary">추가</button></div></form>
+    <div class="tag-cloud">${words.map((w) => `<button type="button" class="idx-btn" data-delbw="${w.bw_id}" title="눌러서 삭제">${esc(w.word)} ✕</button>`).join('') || '<span style="color:var(--muted); font-size:13px;">등록된 금칙어가 없습니다.</span>'}</div>
+    <h3 style="margin-top:18px;">로그인 시도 기록 (최근 20건)</h3>
+    <div class="table-scroll"><table class="data-table"><thead><tr><th>키</th><th>실패 횟수</th><th>잠금 해제</th><th>갱신</th></tr></thead><tbody>${(logs.login_attempts || []).map((a) => `<tr><td>${esc(a.attempt_key)}</td><td>${a.fail_count}</td><td>${esc(a.locked_until || '—')}</td><td>${esc(a.updated_at)}</td></tr>`).join('') || '<tr><td colspan="4" style="color:var(--muted);">기록이 없습니다.</td></tr>'}</tbody></table></div>
+    <h3 style="margin-top:18px;">관리자 감사 로그 (최근 50건)</h3>
+    <div class="table-scroll"><table class="data-table"><thead><tr><th>일시</th><th>관리자</th><th>작업</th><th>내용</th></tr></thead><tbody>${(logs.audit_logs || []).map((a) => `<tr><td>${esc(String(a.created_at).slice(0, 16))}</td><td>${esc(a.mb_id)}</td><td>${esc(a.action)}</td><td>${esc(a.detail)}</td></tr>`).join('') || '<tr><td colspan="4" style="color:var(--muted);">기록이 없습니다.</td></tr>'}</tbody></table></div>`;
+  $('#btnBackup').addEventListener('click', async () => {
+    try {
+      const res = await fetch('/api/admin/backup', { credentials: 'same-origin' });
+      if (!res.ok) { let msg = `백업 오류 (${res.status})`; try { msg = (await res.json()).error || msg; } catch {} throw new Error(msg); }
+      const blob = await res.blob();
+      const cd = res.headers.get('Content-Disposition') || '';
+      const m = cd.match(/filename="([^"]+)"/);
+      const name = m ? m[1] : `omp-backup-${Date.now()}.json`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      toast(`백업 파일 다운로드: ${name}`);
+    } catch (err) { toast(err.message); }
+  });
+  $('#ipForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/admin/blocked-ips', { method: 'POST', body: JSON.stringify({ ip: $('#ipAddr').value.trim(), reason: $('#ipReason').value.trim() }) });
+      toast('IP 차단 추가 완료'); renderAdmin(new URLSearchParams('tab=security'));
+    } catch (err) { toast(err.message); }
+  });
+  main.querySelectorAll('[data-delip]').forEach((b) => b.addEventListener('click', async () => {
+    try { await api(`/api/admin/blocked-ips/${b.dataset.delip}`, { method: 'DELETE' }); toast('IP 차단 해제'); renderAdmin(new URLSearchParams('tab=security')); } catch (err) { toast(err.message); }
+  }));
+  main.querySelectorAll('[data-rep]').forEach((b) => b.addEventListener('click', async () => { await api(`/api/admin/reports/${b.dataset.rep}`, { method: 'PATCH', body: JSON.stringify({ status: b.dataset.val }) }); toast('신고 처리 완료'); renderAdmin(new URLSearchParams('tab=security')); }));
+  main.querySelectorAll('[data-saveans]').forEach((b) => b.addEventListener('click', async () => { const id = b.dataset.saveans; const ans = main.querySelector(`[data-ans="${CSS.escape(id)}"]`).value.trim(); await api(`/api/admin/inquiries/${id}`, { method: 'PATCH', body: JSON.stringify({ answer: ans }) }); toast('답변 저장 완료'); renderAdmin(new URLSearchParams('tab=security')); }));
+  $('#bwForm').addEventListener('submit', async (e) => { e.preventDefault(); await api('/api/admin/banned-words', { method: 'POST', body: JSON.stringify({ word: $('#bwWord').value.trim() }) }); toast('금칙어 추가 완료'); renderAdmin(new URLSearchParams('tab=security')); });
+  main.querySelectorAll('[data-delbw]').forEach((b) => b.addEventListener('click', async () => { await api(`/api/admin/banned-words/${b.dataset.delbw}`, { method: 'DELETE' }); renderAdmin(new URLSearchParams('tab=security')); }));
+}
+
+// --- 라우터 v5.1 (/shop 추가 + 방문 기록) -------------------------------------
+
+async function renderRoute() {
+  cleanupHeroCarousel(); // SPA 라우트 이동 시 추천 명곡 캐러셀 타이머·리스너 정리
+  hideMemberPopup();
+  if (!(location.pathname === '/messages' && new URLSearchParams(location.search).get('tab') === 'chat')) cleanupChatPoll();
+  const path = location.pathname; const params = new URLSearchParams(location.search);
+  try {
+    if (path === '/' || path === '/index.html') await renderHome();
+    else if (path === '/charts') await renderCharts(params);
+    else if (path === '/artists') await renderArtists(params);
+    else if (path.startsWith('/artist/')) await renderArtistDetail(path.replace('/artist/', ''));
+    else if (path === '/genres') await renderGenres();
+    else if (path === '/eras') await renderEras();
+    else if (path === '/collections') await renderCollections(params);
+    else if (path === '/search') await renderSearch(params);
+    else if (path === '/discover') await renderDiscovery(params);
+    else if (path === '/shop') await renderShop(params);
+    else if (path.startsWith('/board/')) await renderBoard(path.replace('/board/', ''));
+    else if (path.startsWith('/song/')) await renderSongDetail(Number(path.replace('/song/', '')));
+    else if (path.startsWith('/member/')) await renderMemberPosts(decodeURIComponent(path.split('/')[2] || ''), params);
+    else if (path === '/reset-password') renderResetPassword(params);
+    else if (path === '/my-music') await renderMyMusic(params);
+    else if (path === '/messages') await renderMessages(params);
+    else if (path === '/login' || path === '/register') renderLogin(params);
+    else if (path === '/write') await renderWrite(params);
+    else if (path === '/account') await renderAccount();
+    else if (path === '/admin') await renderAdmin(params);
+    else if (['/about', '/privacy', '/terms', '/contact'].includes(path)) renderStaticInfo(path.slice(1));
+    else if (path === '/sitemap') renderSitemap();
+    else await renderHome();
+  } catch (err) { root().innerHTML = `<div class="panel"><h2>페이지를 불러올 수 없습니다</h2><p>${esc(err.message)}</p></div>`; }
+  try {
+    const navMap = { '/': '/', '/charts': '/charts', '/artists': '/artists', '/genres': '/genres', '/eras': '/eras', '/collections': '/collections', '/discover': '/discover', '/shop': '/shop' };
+    const activeHref = path.startsWith('/artist/') ? '/artists' : (path.startsWith('/board/') ? '/board/news' : (navMap[path] || ''));
+    document.querySelectorAll('.main-nav a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === activeHref));
+  } catch {}
+  trackPageView(path);
 }
