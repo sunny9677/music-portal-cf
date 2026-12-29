@@ -920,6 +920,36 @@ async function handleSitemapXml(url, env) {
   });
 }
 
+// v5.4.1: JSON-LD 날짜는 시간대가 있는 ISO-8601 이어야 한다(서치콘솔 VideoObject.uploadDate 오류 수정).
+// D1 posts.created_at 은 datetime('now') 로 저장된 UTC 문자열("YYYY-MM-DD HH:MM:SS")이므로
+// 시간대가 없는 값은 UTC(Z)로 해석하고, YYYY-MM-DD 만 있으면 T00:00:00Z 로 채운다.
+// 파싱 불가/빈 값/미래 값(현재+1일 초과)은 release_year → 해당 연도 1월 1일 00:00 UTC, 그것도 없으면 사이트 개장일(2026-12-26)로 안전 대체.
+const ISO_DATE_FALLBACK = '2026-12-26T00:00:00.000Z';
+function toIsoDateTime(value, fallbackYear) {
+  const raw = String(value ?? '').trim();
+  let iso = '';
+  if (raw) {
+    const m = raw.replace(/\//g, '-').match(
+      /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i
+    );
+    let candidate = raw;
+    if (m) {
+      const pad = (n) => String(n).padStart(2, '0');
+      const [, y, mo, d, h = '0', mi = '0', s = '0', frac, tz] = m;
+      const zone = tz ? (tz.toUpperCase() === 'Z' ? 'Z' : (tz.includes(':') ? tz : `${tz.slice(0, 3)}:${tz.slice(3)}`)) : 'Z';
+      const fracPart = frac ? `.${frac.slice(0, 3).padEnd(3, '0')}` : '';
+      candidate = `${y}-${pad(mo)}-${pad(d)}T${pad(h)}:${pad(mi)}:${pad(s)}${fracPart}${zone}`;
+      if (Number(mo) < 1 || Number(mo) > 12 || Number(d) < 1 || Number(d) > 31 || Number(h) > 23 || Number(mi) > 59 || Number(s) > 59) candidate = '';
+    }
+    const ms = candidate ? Date.parse(candidate) : NaN;
+    if (Number.isFinite(ms) && ms <= Date.now() + 24 * 60 * 60 * 1000) iso = new Date(ms).toISOString();
+  }
+  if (iso) return iso;
+  const yr = Number(fallbackYear);
+  if (Number.isInteger(yr) && yr >= 1000 && yr <= 2999) return `${String(yr).padStart(4, '0')}-01-01T00:00:00.000Z`;
+  return ISO_DATE_FALLBACK;
+}
+
 async function handleHtmlWithSeo(request, env, url, pathname) {
   const indexUrl = new URL('/index.html', url.origin);
   const res = await env.ASSETS.fetch(new Request(indexUrl.toString(), { method: 'GET' }));
@@ -957,6 +987,7 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
       desc = (post.story_text || post.wr_content || desc).slice(0, 155);
       ogType = post.bo_table === 'music' ? 'music.song' : 'article';
       if (post.wr_youtube_id) ogImage = `https://i.ytimg.com/vi/${post.wr_youtube_id}/hqdefault.jpg`;
+      const dateIso = toIsoDateTime(post.created_at, post.release_year);
 
       const graph = [
         {
@@ -965,7 +996,7 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
           headline: post.wr_subject,
           description: desc,
           genre: post.ca_name,
-          datePublished: String(post.created_at).slice(0, 10),
+          datePublished: dateIso,
           byArtist: post.wr_artist ? { '@type': 'MusicGroup', name: post.wr_artist } : undefined,
           url: canonical,
         },
@@ -976,7 +1007,7 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
           name: `${post.wr_subject} - ${post.wr_artist}`,
           description: desc,
           thumbnailUrl: `https://i.ytimg.com/vi/${post.wr_youtube_id}/hqdefault.jpg`,
-          uploadDate: String(post.created_at).slice(0, 10),
+          uploadDate: dateIso,
           embedUrl: `https://www.youtube.com/embed/${post.wr_youtube_id}`,
         });
       }
