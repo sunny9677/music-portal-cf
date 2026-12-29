@@ -21,6 +21,18 @@ const MAGAZINE_BOARDS = [
   { id: 'community', label: '자유·추천' },
 ];
 const LOCAL_HISTORY_KEY = 'mp_local_history_v31';
+const INITIAL_REFERRER = (() => { try { return typeof document !== 'undefined' ? (document.referrer || '') : ''; } catch { return ''; } })();
+let initialReferrerSent = false;
+
+// v5.4: 관리자 좌측 메뉴 5그룹 (기존 탭 키·URL·권한 100% 유지)
+const ADMIN_NAV_GROUPS = [
+  { id: 'overview', label: '기본 현황', items: [['dashboard', '대시보드'], ['analytics', '방문자·통계']] },
+  { id: 'content', label: '회원·콘텐츠', items: [['members', '회원 관리'], ['boards', '게시판·메뉴 관리'], ['content', '음악 콘텐츠 관리'], ['banners', '배너·팝업·공지']] },
+  { id: 'commerce', label: '쇼핑몰·마켓', items: [['shop', '장비샵 관리'], ['market', '중고 매물 관리'], ['orders', '주문·입금 확인'], ['promote', '홍보 신청 관리']] },
+  { id: 'config', label: '연동·설정', items: [['settings', '환경설정'], ['integrations', '외부 키·광고 설정']] },
+  { id: 'tools', label: '도구·보안', items: [['tools', '도구·자동화'], ['security', '보안·금칙어·백업']] },
+];
+const TRAFFIC_TYPE_LABELS = { google: '구글 검색', naver: '네이버 검색', daum: '다음/기타 검색', social: 'SNS', direct: '직접 접속', other: '기타 외부' };
 
 // 동라디오 재생 모드 4단계 순환: 순차 반복 → 한곡 반복 → 랜덤 재생 → 한 번 재생
 const RADIO_MODE_KEY = 'mp_radio_mode_v31';
@@ -55,6 +67,7 @@ const state = {
   turnstileWidgetId: null,
   rankTab: 'top10',
   adminTab: 'dashboard',
+  adminStatsExcludeBots: true,
   blocked: new Set(),
   chatPoll: null,
   radio: {
@@ -2283,28 +2296,13 @@ function renderStaticInfo(type) {
 
 async function renderAdmin(params) {
   if (!state.user || state.user.mb_level < 10) { toast('관리자 권한(레벨 10)이 필요합니다.'); navigate('/'); return; }
-  const tab = params.get('tab') || state.adminTab || 'dashboard';
+  const rawTab = params.get('tab') || state.adminTab || 'dashboard';
+  const tab = rawTab === 'stats' ? 'analytics' : rawTab; // v5.4: /admin?tab=stats 별칭 허용(기존 analytics 키 유지)
   const statusFilter = params.get('wr_status') || '';
   state.adminTab = tab;
 
-  const tabs = [
-    ['dashboard', '대시보드'],
-    ['analytics', '방문자·통계'],
-    ['settings', '환경설정'],
-    ['members', '회원 관리'],
-    ['boards', '게시판·메뉴 관리'],
-    ['content', '음악 콘텐츠 관리'],
-    ['banners', '배너·팝업·공지'],
-    ['shop', '장비샵 관리'],
-    ['market', '중고 매물 관리'],
-    ['orders', '주문 · 입금 확인'],
-    ['promote', '홍보 신청 관리'],
-    ['integrations', '외부 키·광고 설정'],
-    ['tools', '도구·자동화'],
-    ['security', '보안·금칙어·백업'],
-  ];
-
-  root().innerHTML = `<div class="admin-shell"><aside class="admin-sidebar"><h2>관리자 센터 (G7)</h2>${tabs.map(([id, label]) => `<button type="button" class="admin-nav-btn ${tab === id ? 'active' : ''}" data-atab="${id}">${label}</button>`).join('')}</aside><div id="adminMain" class="panel"><div class="loading-box">불러오는 중...</div></div></div>`;
+  const menuHtml = ADMIN_NAV_GROUPS.map((g) => `<section class="admin-nav-group" aria-label="${esc(g.label)}"><div class="admin-nav-group-label">${esc(g.label)}</div><div class="admin-nav-items">${g.items.map(([id, label]) => `<button type="button" class="admin-nav-btn ${tab === id ? 'active' : ''}" data-atab="${id}">${label}</button>`).join('')}</div></section>`).join('');
+  root().innerHTML = `<div class="admin-shell"><aside class="admin-sidebar" aria-label="관리자 메뉴"><h2>관리자 센터 (G7)</h2><nav class="admin-nav-groups">${menuHtml}</nav></aside><div id="adminMain" class="panel"><div class="loading-box">불러오는 중...</div></div></div>`;
   root().querySelectorAll('[data-atab]').forEach((b) => b.addEventListener('click', () => navigate(`/admin?tab=${b.dataset.atab}`)));
   const main = $('#adminMain');
 
@@ -2312,7 +2310,7 @@ async function renderAdmin(params) {
     const { counts: c } = await api('/api/admin/dashboard');
     main.innerHTML = `<h2>대시보드</h2><div class="kpi-grid"><div class="kpi-card"><strong>${c.songs}</strong><span>등록 곡</span></div><div class="kpi-card"><strong>${c.artists}</strong><span>아티스트</span></div><div class="kpi-card"><strong>${c.members}</strong><span>회원 수</span></div><div class="kpi-card"><strong>${c.magazine_posts}</strong><span>매거진 글</span></div><div class="kpi-card"><strong>${c.eras}</strong><span>연도 스토리</span></div><div class="kpi-card"><strong>${c.total_views.toLocaleString()}</strong><span>총 조회수</span></div><div class="kpi-card"><strong>${c.comments}</strong><span>댓글</span></div><div class="kpi-card"><strong>${c.pending_posts}</strong><span>승인 대기 글</span></div><div class="kpi-card"><strong>${c.pending_reports}</strong><span>미처리 신고</span></div><div class="kpi-card"><strong>${c.pending_inquiries}</strong><span>미답변 문의</span></div><div class="kpi-card"><strong>${c.new_members_7d}</strong><span>최근 7일 가입</span></div><div class="kpi-card"><strong>${c.messages}</strong><span>쪽지</span></div><div class="kpi-card"><strong>${c.broken_videos}</strong><span>점검 필요 영상</span></div>${c.market_items !== undefined ? `<div class="kpi-card"><strong>${c.market_items}</strong><span>중고 매물</span></div><div class="kpi-card"><strong>${c.audio_items}</strong><span>자작곡 상품</span></div><div class="kpi-card"><strong>${c.pending_orders}</strong><span>입금 대기 주문</span></div><div class="kpi-card"><strong>${c.pending_promote}</strong><span>홍보 신청 대기</span></div>` : ''}</div>`;
   } else if (tab === 'analytics') {
-    await renderAdminAnalytics(main);
+    await renderAdminAnalytics(main, state.adminStatsExcludeBots !== false);
   } else if (tab === 'settings') {
     const { settings: s } = await api('/api/admin/settings');
     main.innerHTML = `<h2>환경설정 (D1 site_settings)</h2><form id="settingsForm" class="stack-form" style="max-width:560px;">
@@ -2743,7 +2741,13 @@ function applyNavMenu() {
 function trackPageView(path) {
   try {
     if (!path || path.startsWith('/admin') || path.startsWith('/api/')) return;
-    fetch('/api/pageview', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) }).catch(() => {});
+    const payload = { path };
+    // v5.4: 첫 랜딩에서만 실제 document.referrer(외부 유입)를 보조 전달 — 이후 SPA 이동은 서버가 내부 이동(direct)으로 처리
+    if (!initialReferrerSent) {
+      initialReferrerSent = true;
+      if (INITIAL_REFERRER) payload.referrer = INITIAL_REFERRER;
+    }
+    fetch('/api/pageview', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => {});
   } catch {}
 }
 
@@ -2891,22 +2895,60 @@ function svgBarChart(daily) {
   </svg>`;
 }
 
-async function renderAdminAnalytics(main) {
-  const d = await api('/api/admin/analytics');
+async function renderAdminAnalytics(main, excludeBots = true) {
+  const d = await api(`/api/admin/analytics?exclude_bots=${excludeBots ? 1 : 0}`);
   const s = d.summary || {};
   const totals = d.totals_14d || { views: 0, visitors: 0 };
   const today = d.today_stats || { views: 0, visitors: 0 };
+  const modeLabel = excludeBots ? '봇 제외' : '봇 포함 전체';
+  const traffic = d.traffic || { total: 0, items: [], top_referrers: [], top_landing: [] };
+  const trafficTotal = Math.max(0, Number(traffic.total || 0));
+  const trafficItems = traffic.items || [];
+  const topReferrers = traffic.top_referrers || [];
+  const topLanding = traffic.top_landing || [];
+  const maxHost = Math.max(1, ...topReferrers.map((r) => Number(r.cnt || 0)));
+  const maxLanding = Math.max(1, ...topLanding.map((r) => Number(r.cnt || 0)));
   const songScore = (p) => Number(p.wr_hit || 0) + Number(p.play_count || 0) * 2;
   const maxSong = Math.max(1, ...(d.top_songs || []).map(songScore));
   const genreTotal = Math.max(1, (d.genres || []).reduce((a, g) => a + Number(g.cnt || 0), 0));
   const postTotal = Math.max(1, Number(s.total_posts || 0));
-  main.innerHTML = `<h2>방문자 · 인기곡 통계 대시보드</h2>
-    <p class="adm-note">최근 14일 (${esc(d.range?.from || '')} ~ ${esc(d.range?.to || '')}, KST) · D1 <code>page_views</code> / <code>search_logs</code> / <code>posts</code> / <code>members</code> 집계</p>
+  const trafficBarsHtml = trafficItems.map((it) => {
+    const count = Number(it.count || 0);
+    const pct = Number(it.pct || 0);
+    const w = trafficTotal > 0 ? Math.max(count > 0 ? 2 : 0, Math.round((count / trafficTotal) * 100)) : 0;
+    return `<div class="adm-hbar-row adm-traffic-row"><span class="adm-hbar-label">${esc(it.label || TRAFFIC_TYPE_LABELS[it.key] || it.key)}</span><div class="adm-hbar-track"><span class="adm-hbar-fill" style="width:${w}%"></span></div><span class="adm-hbar-val">${count.toLocaleString()}건 · ${pct.toFixed(1)}%</span></div>`;
+  }).join('');
+  const topReferrersHtml = topReferrers.length
+    ? `<ol class="adm-rank-list adm-traffic-rank">${topReferrers.map((r, i) => {
+        const cnt = Number(r.cnt || 0);
+        const w = Math.max(4, Math.round((cnt / maxHost) * 100));
+        return `<li><span class="adm-rank-num">${i + 1}</span><span class="adm-traffic-name">${esc(r.host)}</span><small class="muted">${esc(TRAFFIC_TYPE_LABELS[r.type] || r.type || '기타')} · ${cnt.toLocaleString()}건</small><span class="adm-bar" style="width:${w}%"></span></li>`;
+      }).join('')}</ol>`
+    : '<p class="muted">아직 외부 유입 리퍼러가 없습니다. v5.4 배포 이후 외부 링크·검색에서 들어오면 여기에 쌓입니다.</p>';
+  const topLandingHtml = topLanding.length
+    ? `<ol class="adm-rank-list adm-traffic-rank">${topLanding.map((r, i) => {
+        const cnt = Number(r.cnt || 0);
+        const w = Math.max(4, Math.round((cnt / maxLanding) * 100));
+        return `<li><span class="adm-rank-num">${i + 1}</span><a href="${esc(r.path)}" data-link="${esc(r.path)}">${esc(r.path)}</a><small class="muted">${cnt.toLocaleString()}건</small><span class="adm-bar" style="width:${w}%"></span></li>`;
+      }).join('')}</ol>`
+    : '<p class="muted">아직 랜딩 페이지 기록이 없습니다. v5.4 배포 이후 첫 방문 페이지부터 집계됩니다.</p>';
+  main.innerHTML = `<div class="adm-analytics-head">
+      <div>
+        <h2>방문자 · 유입 통계 대시보드</h2>
+        <p class="adm-note">최근 14일 (${esc(d.range?.from || '')} ~ ${esc(d.range?.to || '')}, KST) · 현재 보기: <strong>${modeLabel}</strong> · D1 <code>page_views</code> / <code>page_view_events</code> / <code>search_logs</code> / <code>posts</code> / <code>members</code> 집계</p>
+      </div>
+      <label class="adm-bot-toggle" for="admExcludeBots">
+        <input id="admExcludeBots" type="checkbox" ${excludeBots ? 'checked' : ''} />
+        <span class="adm-bot-toggle-track" aria-hidden="true"></span>
+        <span class="adm-bot-toggle-text"><strong>봇 제외 보기</strong><small>${excludeBots ? 'ON · 검색봇 등 제외' : 'OFF · 봇 포함 전체'}</small></span>
+      </label>
+    </div>
+    <p class="adm-note adm-v54-note">2026-12-29 v5.4 배포 이후 접속부터 유입 경로·봇 구분이 정확히 쌓입니다. 검색 노출·클릭 수는 구글 서치콘솔에서 별도 확인.</p>
     <div class="kpi-grid">
       <div class="kpi-card"><strong>${Number(today.views || 0).toLocaleString()}</strong><span>오늘 페이지뷰</span></div>
       <div class="kpi-card"><strong>${Number(today.visitors || 0).toLocaleString()}</strong><span>오늘 방문자</span></div>
-      <div class="kpi-card"><strong>${Number(totals.views || 0).toLocaleString()}</strong><span>14일 페이지뷰</span></div>
-      <div class="kpi-card"><strong>${Number(totals.visitors || 0).toLocaleString()}</strong><span>14일 방문자 합</span></div>
+      <div class="kpi-card"><strong>${Number(totals.views || 0).toLocaleString()}</strong><span>14일 합계 (페이지뷰)</span></div>
+      <div class="kpi-card"><strong>${Number(totals.visitors || 0).toLocaleString()}</strong><span>14일 합계 (방문자)</span></div>
       <div class="kpi-card"><strong>${Number(s.new_members_7d || 0).toLocaleString()}</strong><span>신규 가입 (7일)</span></div>
       <div class="kpi-card"><strong>${Number(s.new_members_30d || 0).toLocaleString()}</strong><span>신규 가입 (30일)</span></div>
       <div class="kpi-card"><strong>${Number(s.total_members || 0).toLocaleString()}</strong><span>전체 회원</span></div>
@@ -2917,8 +2959,24 @@ async function renderAdminAnalytics(main) {
       <div class="kpi-card"><strong>${Number(s.total_views || 0).toLocaleString()}</strong><span>누적 조회수</span></div>
     </div>
     <div class="adm-chart-box">
-      <div class="adm-chart-legend"><span class="lg-bars">▮ 페이지뷰</span><span class="lg-line">— 방문자(고유)</span></div>
+      <div class="adm-chart-legend"><span class="lg-bars">▮ 페이지뷰 (${modeLabel})</span><span class="lg-line">— 방문자(고유)</span></div>
       ${svgBarChart(d.daily || [])}
+    </div>
+    <section class="story-box adm-traffic-box">
+      <div class="adm-traffic-head">
+        <h3>🧭 유입 경로 요약 <small class="muted">(최근 14일 · ${modeLabel})</small></h3>
+        <span class="adm-traffic-total">총 <strong>${trafficTotal.toLocaleString()}</strong>건</span>
+      </div>
+      ${trafficTotal === 0 ? '<p class="adm-traffic-empty muted">아직 유입 경로 데이터가 없습니다. v5.4 배포 이후 첫 접속부터 집계됩니다.</p>' : ''}
+      <div class="adm-traffic-bars">${trafficBarsHtml}</div>
+    </section>
+    <div class="adm-two-col">
+      <section class="story-box"><h3>🔗 외부 유입 리퍼러 도메인 TOP 10 <small class="muted">(${modeLabel})</small></h3>
+        ${topReferrersHtml}
+      </section>
+      <section class="story-box"><h3>📍 유입 인기 랜딩 페이지 TOP 10 <small class="muted">(${modeLabel})</small></h3>
+        ${topLandingHtml}
+      </section>
     </div>
     <div class="adm-two-col">
       <section class="story-box"><h3>🎵 인기 곡 TOP 10 <small class="muted">(조회수 + 재생수×2)</small></h3>
@@ -2936,6 +2994,13 @@ async function renderAdminAnalytics(main) {
         ${(d.boards || []).map((b) => `<div class="adm-hbar-row"><span class="adm-hbar-label">${esc(b.name)}</span><div class="adm-hbar-track"><span class="adm-hbar-fill" style="width:${Math.max(2, Math.round((Number(b.cnt || 0) / postTotal) * 100))}%"></span></div><span class="adm-hbar-val">${Number(b.cnt || 0)}건</span></div>`).join('') || '<p class="muted">데이터가 없습니다.</p>'}
       </section>
     </div>`;
+  const botToggle = $('#admExcludeBots');
+  if (botToggle) {
+    botToggle.addEventListener('change', () => {
+      state.adminStatsExcludeBots = botToggle.checked;
+      renderAdminAnalytics(main, botToggle.checked).catch((err) => toast(err.message || '통계를 불러오지 못했습니다.'));
+    });
+  }
 }
 
 async function renderAdminBoards(main, params) {
