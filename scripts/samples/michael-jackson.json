@@ -1,0 +1,199 @@
+{
+  "artist_slug": "michael-jackson",
+  "profile_table": [
+    { "label": "본명", "value": "마이클 조셉 잭슨 (Michael Joseph Jackson)" },
+    { "label": "출생 · 사망", "value": "1958년 8월 29일, 미국 인디애나주 게리 — 2009년 6월 25일, 미국 캘리포니아주 로스앤젤레스" },
+    { "label": "국적 · 출신", "value": "미국 · 인디애나주 게리" },
+    { "label": "직업", "value": "가수 · 작곡가 · 댄서 · 음반 프로듀서 · 배우" },
+    { "label": "활동 시기", "value": "1964년 ~ 2009년 (솔로 1971년 ~ 2009년)" },
+    { "label": "장르", "value": "팝, R&B, 소울, 펑크, 디스코, 록, 댄스팝" },
+    { "label": "레이블", "value": "모타운 (1971~1975, 잭슨 5) · 에픽 (1975~2009) · MJJ 프로덕션" },
+    { "label": "별칭", "value": "팝의 왕 (King of Pop)" },
+    { "label": "대표곡", "value": "Billie Jean · Beat It · Thriller · Smooth Criminal · Black or White · Man in the Mirror · Heal the World" },
+    { "label": "주요 수상", "value": "그래미상 13회 (1984년 한 자리에서 8관왕) · 아메리칸 뮤직 어워드 26회 · 로큰롤 명예의 전당 2회 헌액 (1997년 잭슨 5, 2001년 솔로)" },
+    { "label": "공식 링크", "value": [
+      { "text": "michaeljackson.com", "href": "https://www.michaeljackson.com/" },
+      { "text": "YouTube 공식 채널", "href": "https://www.youtube.com/@michaeljackson" }
+    ] }
+  ],
+  "bio_sections": [
+    {
+      "id": "overview",
+      "heading": "개요",
+      "body": [
+        "마이클 잭슨은 20세기 대중음악을 대표하는 미국의 가수·작곡가·댄서다. '팝의 왕(King of Pop)'이라는 별칭으로 불리며, 1970년대 말부터 2000년대까지 솔로 앨범과 공연, 뮤직비디오를 통해 팝 음악의 상업적·예술적 한계를 넓혔다.",
+        "어린 시절 형제 그룹 잭슨 5의 리드 보컬로 데뷔했고, 1979년 앨범 Off the Wall을 시작으로 성인 솔로 아티스트로 자리 잡았다. 1982년 Thriller는 세계에서 가장 많이 팔린 앨범으로 남아 있다. 문워크 같은 춤 동작과 대규모 뮤직비디오는 이후 팝 공연의 표준이 됐다."
+      ]
+    },
+    {
+      "id": "life",
+      "heading": "생애와 활동",
+      "body": [
+        "1958년 미국 인디애나주 게리에서 태어나 10남매 중 여덟째로 자랐다. 1960년대 초 형들과 잭슨 5를 결성해 모타운 레코드와 계약했고, 'I Want You Back' 등으로 흑인 음악을 넘어 전국적인 인기를 얻었다. 1975년 그룹은 에픽 레코드로 옮겨 '더 잭슨스'가 됐고, 마이클은 이 시기부터 작곡 실력을 키웠다.",
+        "1979년 퀸시 존스가 프로듀싱을 맡은 Off the Wall로 솔로 아티스트로서의 전환점을 마련했다. 1982년 Thriller는 빌보드 200에서 37주간 1위를 지켰고, 'Billie Jean'과 'Beat It'의 뮤직비디오가 뮤직비디오라는 매체의 문법을 바꿔 놓았다. 1984년 그래미 시상식에서는 한 자리에서 8관을 받았다.",
+        "1987년 Bad로 빌보드 핫 100 1위곡 5곡을 배출한 첫 앨범이 됐고, 첫 솔로 월드 투어 'Bad World Tour'를 열었다. 1991년 Dangerous, 1995년 더블 앨범 HIStory, 2001년 Invincible을 발표했다. 2009년 컴백 공연 'This Is It'을 준비하던 중 그해 6월 25일 로스앤젤레스에서 별세했다."
+      ]
+    },
+    {
+      "id": "style",
+      "heading": "음악적 특징",
+      "body": [
+        "팝과 R&B, 소울, 펑크, 디스코, 록을 한 앨범 안에서 자유롭게 오간다. Off the Wall·Thriller·Bad는 퀸시 존스와 함께 디스코와 펑크의 리듬 위에 팝 멜로디를 얹었고, Dangerous 이후에는 뉴 잭 스윙과 힙합의 리듬을 대규모 팝 사운드로 소화했다.",
+        "부드러운 팔세토와 날카로운 고음, '힉!' 같은 감탄사와 비트박스가 보컬의 표식이다. 리듬 파트의 펀치감을 살린 녹음과 겹겹이 쌓은 코러스, 노래·춤·영상을 하나의 무대로 설계하는 방식은 그가 만든 사운드의 핵심으로 꼽힌다.",
+        "무대에서는 어린 시절부터 쌓은 연기와 춤이 노래와 한 몸처럼 붙는다. 1983년 모타운 25주년 공연에서 선보인 '문워크'는 순식간에 세계적인 유행이 됐고, 'Smooth Criminal'의 앞으로 기울어지는 동작은 뮤직비디오 안무의 기준을 세웠다."
+      ]
+    },
+    {
+      "id": "legacy",
+      "heading": "영향과 평가",
+      "body": [
+        "잭슨은 흑인 아티스트가 MTV와 주류 팝 시장의 중심으로 들어오게 한 인물로 평가받는다. 'Thriller'·'Beat It'·'Billie Jean'의 뮤직비디오는 짧은 영화처럼 제작되는 뮤직비디오 시대를 열었고, 1985년 'We Are the World' 작곡과 활발한 자선 활동으로 대중음악인의 사회적 역할도 넓혔다.",
+        "그래미상 13회, 아메리칸 뮤직 어워드 26회를 비롯해 로큰롤 명예의 전당에 1997년 잭슨 5 일원으로, 2001년 솔로 아티스트로 두 번 헌액됐다. 1980년 그룹 일원으로, 1984년 솔로로 할리우드 명예의 거리에 이름을 새겼다. 전 세계 음반 판매량은 솔로로만 5억 장 이상으로 추정된다."
+      ]
+    },
+    {
+      "id": "albums",
+      "heading": "대표 앨범 해설",
+      "body": [
+        "Off the Wall (1979) — 모타운을 떠나 에픽 레코드에서 낸 다섯 번째 솔로 앨범이자 성인이 된 뒤의 첫 앨범이다. 퀸시 존스와 손잡고 디스코·펑크·소울을 고루 담았으며, 'Don't Stop 'Til You Get Enough'와 'Rock with You'가 빌보드 1위를 차지했다.",
+        "Thriller (1982) — 1982년 11월 29일 발표. 팝·록·펑크를 한데 묶어 전 세계에서 7,000만 장 이상 팔린 것으로 추정되는 역대 최다 판매 앨범이다. 빌보드 200에서 37주간 1위를 기록했고, 한 앨범에서 톱10 싱글 7곡을 낸 첫 앨범이 됐다. 1984년 그래미에서 8관왕에 올랐다.",
+        "Bad (1987) — 1987년 8월 31일 발표. 'I Just Can't Stop Loving You', 'Bad', 'The Way You Make Me Feel', 'Man in the Mirror', 'Dirty Diana'로 빌보드 핫 100 1위곡 5곡을 낸 첫 앨범이다. 'Smooth Criminal'의 무대 연출과 'Bad World Tour'(1987~1989)는 그의 퍼포먼스가 정점에 이른 시기로 꼽힌다.",
+        "Dangerous (1991) — 1991년 11월 발표. 테디 라일리 등과 함께 뉴 잭 스윙과 힙합 리듬을 대규모 팝으로 소화했다. 'Black or White'가 빌보드 핫 100에서 7주간 1위에 올랐고, 앨범은 1992년 전 세계 베스트셀러가 됐다. 'Heal the World'는 그의 자선 활동을 대표하는 곡이 됐다.",
+        "HIStory: Past, Present and Future, Book I (1995) — 베스트 앨범 1장과 신곡 1장으로 나뉜 더블 앨범이다. 신곡 파트에서 여동생 자넷 잭슨과 부른 'Scream', 'They Don't Care About Us', 'Earth Song', 'You Are Not Alone'을 냈다. 'Earth Song'은 환경 문제를 정면으로 다룬 대표곡이다.",
+        "Invincible (2001) — 2001년 10월 30일 발표한 마지막 정규 앨범. 제작비가 가장 많이 든 앨범으로 알려져 있으며 'You Rock My World'가 대표곡이다. 발표 첫 주에 13개국에서 1위에 올랐다."
+      ]
+    }
+  ],
+  "discography_json": [
+    {
+      "album": "Off the Wall",
+      "release_year": 1979,
+      "type": "album",
+      "label": "Epic",
+      "description": "퀸시 존스와의 첫 정규 작업. 디스코·펑크·소울을 넘나들며 솔로 아티스트로서의 전환점을 만든 앨범이다.",
+      "tracks": [
+        { "track_no": 1, "title": "Don't Stop 'Til You Get Enough", "note": "빌보드 핫 100 1위 · 그래미 최우수 R&B 남성 보컬 수상" },
+        { "track_no": 2, "title": "Rock with You", "note": "빌보드 핫 100 1위", "song_wr_id": 506 },
+        { "track_no": 3, "title": "Workin' Day and Night" },
+        { "track_no": 4, "title": "Get on the Floor" },
+        { "track_no": 5, "title": "Off the Wall", "note": "싱글 톱10" },
+        { "track_no": 6, "title": "Girlfriend" },
+        { "track_no": 7, "title": "She's Out of My Life", "note": "싱글 톱10" },
+        { "track_no": 8, "title": "I Can't Help It" },
+        { "track_no": 9, "title": "It's the Falling in Love" },
+        { "track_no": 10, "title": "Burn This Disco Out" }
+      ]
+    },
+    {
+      "album": "Thriller",
+      "release_year": 1982,
+      "type": "album",
+      "label": "Epic",
+      "description": "역대 최다 판매 앨범으로 기네스북에 오른 여섯 번째 정규 앨범. 팝·록·펑크를 한데 묶고 뮤직비디오라는 매체를 바꿔 놓았다.",
+      "tracks": [
+        { "track_no": 1, "title": "Wanna Be Startin' Somethin'" },
+        { "track_no": 2, "title": "Baby Be Mine" },
+        { "track_no": 3, "title": "The Girl Is Mine", "note": "폴 매카트니와 듀엣" },
+        { "track_no": 4, "title": "Thriller", "note": "좀비 분장과 '쓰릴러 댄스' 뮤직비디오", "song_wr_id": 608 },
+        { "track_no": 5, "title": "Beat It", "note": "에디 밴 헤일런의 기타 솔로", "song_wr_id": 607 },
+        { "track_no": 6, "title": "Billie Jean", "note": "1983년 모타운 25주년 공연의 문워크", "song_wr_id": 20 },
+        { "track_no": 7, "title": "Human Nature" },
+        { "track_no": 8, "title": "P.Y.T. (Pretty Young Thing)" },
+        { "track_no": 9, "title": "The Lady in My Life" }
+      ]
+    },
+    {
+      "album": "Bad",
+      "release_year": 1987,
+      "type": "album",
+      "label": "Epic",
+      "description": "빌보드 핫 100 1위곡 5곡을 배출한 첫 앨범. 강조된 어깨선의 가죽 재킷 패션이 세계적인 유행이 됐다.",
+      "tracks": [
+        { "track_no": 1, "title": "Bad", "note": "빌보드 핫 100 1위" },
+        { "track_no": 2, "title": "The Way You Make Me Feel", "note": "빌보드 핫 100 1위" },
+        { "track_no": 3, "title": "Speed Demon" },
+        { "track_no": 4, "title": "Liberian Girl" },
+        { "track_no": 5, "title": "Just Good Friends", "note": "스티비 원더와 듀엣" },
+        { "track_no": 6, "title": "Another Part of Me" },
+        { "track_no": 7, "title": "Man in the Mirror", "note": "빌보드 핫 100 1위" },
+        { "track_no": 8, "title": "I Just Can't Stop Loving You", "note": "시에다 개럿과 듀엣 · 빌보드 핫 100 1위" },
+        { "track_no": 9, "title": "Dirty Diana", "note": "빌보드 핫 100 1위" },
+        { "track_no": 10, "title": "Smooth Criminal", "note": "'앤티 그래비티 린' 기울기 동작" },
+        { "track_no": 11, "title": "Leave Me Alone" }
+      ]
+    },
+    {
+      "album": "Dangerous",
+      "release_year": 1991,
+      "type": "album",
+      "label": "Epic",
+      "description": "뉴 잭 스윙과 힙합 리듬을 대규모 팝으로 소화한 앨범. 1992년 전 세계 베스트셀러가 됐다.",
+      "tracks": [
+        { "track_no": 1, "title": "Jam" },
+        { "track_no": 2, "title": "Why You Wanna Trip on Me" },
+        { "track_no": 3, "title": "In the Closet" },
+        { "track_no": 4, "title": "She Drives Me Wild" },
+        { "track_no": 5, "title": "Remember the Time", "note": "빌보드 핫 100 3위" },
+        { "track_no": 6, "title": "Can't Let Her Get Away" },
+        { "track_no": 7, "title": "Heal the World", "note": "자선 활동의 대표곡" },
+        { "track_no": 8, "title": "Black or White", "note": "슬래시의 기타 · 빌보드 핫 100 7주 1위" },
+        { "track_no": 9, "title": "Who Is It" },
+        { "track_no": 10, "title": "Give In to Me" },
+        { "track_no": 11, "title": "Will You Be There", "note": "영화 '프리 윌리' 주제곡" },
+        { "track_no": 12, "title": "Keep the Faith" },
+        { "track_no": 13, "title": "Gone Too Soon" },
+        { "track_no": 14, "title": "Dangerous" }
+      ]
+    },
+    {
+      "album": "HIStory: Past, Present and Future, Book I",
+      "release_year": 1995,
+      "type": "album",
+      "label": "Epic · MJJ",
+      "description": "베스트 앨범 1장과 신곡 1장으로 구성된 더블 앨범. 아래는 신곡 파트(HIStory Continues)의 수록곡이다.",
+      "tracks": [
+        { "track_no": 1, "title": "Scream", "note": "자넷 잭슨과 듀엣" },
+        { "track_no": 2, "title": "They Don't Care About Us" },
+        { "track_no": 3, "title": "Stranger in Moscow" },
+        { "track_no": 4, "title": "This Time Around" },
+        { "track_no": 5, "title": "Earth Song", "note": "환경 문제를 다룬 대표곡" },
+        { "track_no": 6, "title": "D.S." },
+        { "track_no": 7, "title": "Money" },
+        { "track_no": 8, "title": "Come Together", "note": "비틀즈 커버" },
+        { "track_no": 9, "title": "You Are Not Alone", "note": "빌보드 핫 100 1위" },
+        { "track_no": 10, "title": "Childhood" },
+        { "track_no": 11, "title": "Tabloid Junkie" },
+        { "track_no": 12, "title": "2 Bad" },
+        { "track_no": 13, "title": "HIStory" },
+        { "track_no": 14, "title": "Little Susie" },
+        { "track_no": 15, "title": "Smile", "note": "찰리 채플린의 곡 커버" }
+      ]
+    },
+    {
+      "album": "Invincible",
+      "release_year": 2001,
+      "type": "album",
+      "label": "Epic",
+      "description": "제작비가 가장 많이 든 것으로 알려진 마지막 정규 앨범. 발표 첫 주에 13개국에서 1위에 올랐다.",
+      "tracks": [
+        { "track_no": 1, "title": "Unbreakable" },
+        { "track_no": 2, "title": "Heartbreaker" },
+        { "track_no": 3, "title": "Invincible" },
+        { "track_no": 4, "title": "Break of Dawn" },
+        { "track_no": 5, "title": "Heaven Can Wait" },
+        { "track_no": 6, "title": "You Rock My World", "note": "대표곡" },
+        { "track_no": 7, "title": "Butterflies" },
+        { "track_no": 8, "title": "Speechless" },
+        { "track_no": 9, "title": "2000 Watts" },
+        { "track_no": 10, "title": "You Are My Life" },
+        { "track_no": 11, "title": "Privacy" },
+        { "track_no": 12, "title": "Don't Walk Away" },
+        { "track_no": 13, "title": "Cry" },
+        { "track_no": 14, "title": "The Lost Children" },
+        { "track_no": 15, "title": "Whatever Happens" },
+        { "track_no": 16, "title": "Threatened" }
+      ]
+    }
+  ],
+  "source_note": "출처: 위키백과 'Michael Jackson' 및 각 앨범 문서(Off the Wall, Thriller, Bad, Dangerous, HIStory, Invincible)의 공개 정보를 바탕으로 2026-12-29 OMP 편집팀이 새로 정리했습니다. 나무위키 등 국내 위키의 문장은 사용하지 않았습니다."
+}
