@@ -15,7 +15,7 @@
  *   · D1 스키마는 ensureSchema() 가 요청 시 1회 멱등(idempotent) 적용 — 기존 데이터 무손실
  */
 
-const APP_VERSION = '5.3';
+const APP_VERSION = '5.4';
 const SESSION_COOKIE = 'mp_session';
 const SESSION_DAYS = 7;
 const PBKDF2_ITERATIONS = 100000;
@@ -212,7 +212,7 @@ function ensureSchema(env) {
       //   → 콜드 스타트(isolate 재시작)마다 DDL·ALTER 수십 개를 직렬 실행하던 병목 제거
       try {
         const ver = await db.prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'schema_version'").first();
-        if (ver && Number(ver.setting_value) >= 53) return;
+        if (ver && Number(ver.setting_value) >= 54) return;
       } catch (e) { /* site_settings 미존재(신규 DB) → 아래 전체 적용 */ }
 
       const ddl = [
@@ -324,6 +324,23 @@ function ensureSchema(env) {
           pv_visitors INTEGER NOT NULL DEFAULT 0,
           updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )`,
+        // v5.4: 페이지뷰 개별 기록 — 유입 경로(리퍼러)·봇·랜딩 페이지 분석용(기존 일별 집계 page_views 는 그대로 유지)
+        `CREATE TABLE IF NOT EXISTS page_view_events (
+          pve_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          pve_date TEXT NOT NULL,
+          pve_path TEXT NOT NULL DEFAULT '/',
+          pve_visitor TEXT NOT NULL DEFAULT '',
+          pv_referrer_host TEXT NOT NULL DEFAULT '',
+          pv_referrer_type TEXT NOT NULL DEFAULT 'direct',
+          pv_is_bot INTEGER NOT NULL DEFAULT 0,
+          pve_is_landing INTEGER NOT NULL DEFAULT 0,
+          pve_user_agent TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_pve_date_bot ON page_view_events(pve_date, pv_is_bot)`,
+        `CREATE INDEX IF NOT EXISTS idx_pve_type ON page_view_events(pve_date, pv_is_bot, pv_referrer_type)`,
+        `CREATE INDEX IF NOT EXISTS idx_pve_host ON page_view_events(pve_date, pv_is_bot, pv_referrer_host)`,
+        `CREATE INDEX IF NOT EXISTS idx_pve_landing ON page_view_events(pve_date, pv_is_bot, pve_is_landing)`,
         `CREATE TABLE IF NOT EXISTS visitor_days (
           vd_date TEXT NOT NULL,
           vd_vid TEXT NOT NULL,
@@ -481,6 +498,10 @@ function ensureSchema(env) {
         ['point_logs', 'ref_id', "ALTER TABLE point_logs ADD COLUMN ref_id TEXT NOT NULL DEFAULT ''"],
         ['boards', 'bo_order', 'ALTER TABLE boards ADD COLUMN bo_order INTEGER NOT NULL DEFAULT 0'],
         ['boards', 'bo_hidden', 'ALTER TABLE boards ADD COLUMN bo_hidden INTEGER NOT NULL DEFAULT 0'],
+        // v5.4: 유입 경로·봇 구분 컬럼(기존 일별 행은 빈 호스트/direct/봇 아님으로 보존)
+        ['page_views', 'pv_referrer_host', "ALTER TABLE page_views ADD COLUMN pv_referrer_host TEXT NOT NULL DEFAULT ''"],
+        ['page_views', 'pv_referrer_type', "ALTER TABLE page_views ADD COLUMN pv_referrer_type TEXT NOT NULL DEFAULT 'direct'"],
+        ['page_views', 'pv_is_bot', 'ALTER TABLE page_views ADD COLUMN pv_is_bot INTEGER NOT NULL DEFAULT 0'],
         // v5.3: 결제수단 7종 · 포인트 결제 · 현금영수증 (기존 주문은 무통장 입금으로 보존)
         ['market_orders', 'payment_method', "ALTER TABLE market_orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'bank'"],
         ['market_orders', 'mo_points', 'ALTER TABLE market_orders ADD COLUMN mo_points INTEGER NOT NULL DEFAULT 0'],
@@ -554,7 +575,7 @@ function ensureSchema(env) {
         ]);
       } catch (e) { console.error('v53 payment settings seed:', e); }
       try {
-        await db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('schema_version', '53', datetime('now'))").run();
+        await db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('schema_version', '54', datetime('now'))").run();
       } catch (e) { console.error('schema_version:', e); }
     })().catch((e) => { schemaPromises.delete(db); throw e; });
     schemaPromises.set(db, p);
@@ -3704,13 +3725,65 @@ async function handleShop(env) {
   });
 }
 
-// --- 방문 통계 (경량 일별 카운터) ------------------------------------------
+// --- 방문 통계 (경량 일별 카운터 + v5.4 유입 경로·봇·랜딩 상세) ----------
+
+const OWN_REFERRER_HOSTS = new Set(['omp.kr', 'www.omp.kr', 'music-portal-cf.037979.workers.dev']);
+const OTHER_SEARCH_DOMAINS = ['bing.com', 'search.yahoo.com', 'duckduckgo.com', 'search.brave.com', 'yandex.com', 'yandex.ru', 'baidu.com'];
+const SOCIAL_REFERRER_DOMAINS = [
+  'instagram.com', 'instagr.am', 'tiktok.com', 'youtube.com', 'youtu.be',
+  'facebook.com', 'fb.com', 'fb.me', 't.co', 'twitter.com', 'x.com',
+  'kakao.com', 'band.us',
+];
+
+function hostMatchesDomain(host, domain) {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+function isBotUserAgent(userAgent) {
+  const ua = String(userAgent || '');
+  if (!ua) return false;
+  return /googlebot|bingbot|yandexbot|baiduspider|yeti\/|daumoa|slurp|duckduckbot|facebookexternalhit|kakaotalk-scrap|headlesschrome|playwright|puppeteer|phantomjs|curl\/|wget\/|python-requests|python-urllib|go-http-client|epochal-search|scrapy|crawler|spider|bot(?:[\/_\-\d]|$)/i.test(ua);
+}
+
+// Referer 헤더(또는 SPA 첫 진입 시 document.referrer)를 호스트·유입 유형으로 분류한다.
+// - 자체 도메인(내부 이동)·빈 값·해석 불가 → direct (host '')
+// - 검색엔진: google / naver / daum(다음 + 기타 검색엔진 버킷)
+// - SNS: instagram · tiktok · youtube · facebook · X · kakao · band 등
+function classifyReferrer(rawReferrer) {
+  const raw = String(rawReferrer || '').trim();
+  if (!raw) return { host: '', type: 'direct' };
+  let parsed;
+  try {
+    parsed = new URL(raw.startsWith('//') ? `https:${raw}` : raw);
+  } catch {
+    return { host: '', type: 'direct' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { host: '', type: 'direct' };
+  let host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  if (!host) return { host: '', type: 'direct' };
+  if (OWN_REFERRER_HOSTS.has(host) || host.endsWith('.omp.kr') || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]') {
+    return { host: '', type: 'direct' };
+  }
+  if (host.startsWith('www.')) host = host.slice(4);
+  if (/(^|\.)google\.[a-z]{2,}(?:\.[a-z]{2,})?$/.test(host)) return { host, type: 'google' };
+  if (hostMatchesDomain(host, 'naver.com') || hostMatchesDomain(host, 'naver.me')) return { host, type: 'naver' };
+  if (hostMatchesDomain(host, 'daum.net') || OTHER_SEARCH_DOMAINS.some((d) => hostMatchesDomain(host, d))) return { host, type: 'daum' };
+  if (SOCIAL_REFERRER_DOMAINS.some((d) => hostMatchesDomain(host, d))) return { host, type: 'social' };
+  return { host, type: 'other' };
+}
+
+function pickPageReferrer(body, request) {
+  // SPA 첫 진입: fetch 의 Referer 헤더는 현재 페이지(omp.kr) 자신이므로 body.referrer(document.referrer)를 우선한다.
+  const bodyRef = typeof body?.referrer === 'string' ? body.referrer.trim().slice(0, 1000) : '';
+  const raw = bodyRef || request.headers.get('Referer') || request.headers.get('Referrer') || '';
+  return classifyReferrer(raw);
+}
 
 async function handlePageView(request, env, ctx) {
   try {
     const body = await readJsonBody(request);
-    const p = String(body?.path || '/').slice(0, 120);
-    if (!p.startsWith('/') || p.startsWith('/api/')) return json({ ok: true });
+    const p = String(body?.path || '/').split(/[?#]/)[0].slice(0, 120);
+    if (!p.startsWith('/') || p.startsWith('/api/') || p === '/admin' || p.startsWith('/admin/')) return json({ ok: true });
     const today = kstDateKey();
     const cookies = parseCookies(request.headers.get('Cookie'));
     let vid = String(cookies[VISITOR_COOKIE] || '');
@@ -3719,15 +3792,22 @@ async function handlePageView(request, env, ctx) {
       vid = crypto.randomUUID();
       extra = { 'Set-Cookie': `${VISITOR_COOKIE}=${encodeURIComponent(vid)}; Path=/; SameSite=Lax; Max-Age=${365 * 86400}` };
     }
+    const userAgent = String(request.headers.get('User-Agent') || '').slice(0, 300);
+    const isBot = isBotUserAgent(userAgent) ? 1 : 0;
+    const referrer = pickPageReferrer(body, request);
     // 요청 응답을 블로킹하지 않도록 D1 기록은 ctx.waitUntil 로 비동기 실행 (로컬 하네스처럼 ctx 가 없으면 동기 대기)
     const record = (async () => {
       await env.DB.prepare(
         "INSERT INTO page_views (pv_date, pv_views, pv_visitors, updated_at) VALUES (?, 1, 0, datetime('now')) ON CONFLICT(pv_date) DO UPDATE SET pv_views = pv_views + 1, updated_at = datetime('now')"
       ).bind(today).run();
       const ins = await env.DB.prepare('INSERT OR IGNORE INTO visitor_days (vd_date, vd_vid) VALUES (?, ?)').bind(today, vid).run();
-      if (Number(ins?.meta?.changes || 0) > 0) {
+      const isLanding = Number(ins?.meta?.changes || 0) > 0 ? 1 : 0;
+      if (isLanding) {
         await env.DB.prepare('UPDATE page_views SET pv_visitors = pv_visitors + 1 WHERE pv_date = ?').bind(today).run();
       }
+      await env.DB.prepare(
+        'INSERT INTO page_view_events (pve_date, pve_path, pve_visitor, pv_referrer_host, pv_referrer_type, pv_is_bot, pve_is_landing, pve_user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime(\'now\'))'
+      ).bind(today, p, vid, referrer.host, referrer.type, isBot, isLanding, userAgent).run();
     })();
     if (ctx && typeof ctx.waitUntil === 'function') {
       ctx.waitUntil(record.catch((e) => console.error('pageview record:', e)));
@@ -3905,14 +3985,43 @@ async function handleAdminIntegrations(request, env, url) {
 async function handleAdminAnalytics(request, env) {
   const adminAuth = await requireAdmin(request, env);
   if (!adminAuth) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  let reqUrl;
+  try { reqUrl = new URL(request.url); } catch { reqUrl = new URL('https://omp.kr/api/admin/analytics'); }
+  const excludeRaw = reqUrl.searchParams.get('exclude_bots');
+  const includeRaw = reqUrl.searchParams.get('include_bots');
+  let excludeBots = true; // 기본값: 봇 제외 보기 ON
+  if (excludeRaw !== null) excludeBots = !['0', 'false', 'no', 'off'].includes(String(excludeRaw).toLowerCase());
+  else if (includeRaw !== null) excludeBots = !['1', 'true', 'yes', 'on'].includes(String(includeRaw).toLowerCase());
+
   const days = [];
   for (let i = 13; i >= 0; i--) {
     days.push(new Date(Date.now() - i * 86400000 + 9 * 3600000).toISOString().slice(0, 10));
   }
   const from = days[0];
   const today = days[days.length - 1];
-  const [pvRes, songsRes, kwRes, summaryRes, genreRes, boardRes] = await Promise.all([
+  const botWhere = excludeBots ? ' AND pv_is_bot = 0' : '';
+  const safeAll = (p) => p.catch((e) => { console.error('analytics query:', e); return { results: [] }; });
+  const [pvRes, evRes, typeRes, hostRes, landingRes, songsRes, kwRes, summaryRes, genreRes, boardRes] = await Promise.all([
     env.DB.prepare('SELECT pv_date, pv_views, pv_visitors FROM page_views WHERE pv_date >= ? ORDER BY pv_date ASC').bind(from).all(),
+    safeAll(env.DB.prepare(
+      `SELECT pve_date AS date, COUNT(*) AS views, COUNT(DISTINCT pve_visitor) AS visitors,
+              SUM(CASE WHEN pv_is_bot = 1 THEN 1 ELSE 0 END) AS bot_views,
+              COUNT(DISTINCT CASE WHEN pv_is_bot = 1 THEN pve_visitor END) AS bot_visitors
+         FROM page_view_events WHERE pve_date >= ? GROUP BY pve_date`
+    ).bind(from).all()),
+    safeAll(env.DB.prepare(
+      `SELECT pv_referrer_type AS type, COUNT(*) AS cnt FROM page_view_events WHERE pve_date >= ?${botWhere} GROUP BY pv_referrer_type`
+    ).bind(from).all()),
+    safeAll(env.DB.prepare(
+      `SELECT pv_referrer_host AS host, pv_referrer_type AS type, COUNT(*) AS cnt FROM page_view_events
+        WHERE pve_date >= ? AND pv_referrer_host <> ''${botWhere}
+        GROUP BY pv_referrer_host, pv_referrer_type ORDER BY cnt DESC, host ASC LIMIT 10`
+    ).bind(from).all()),
+    safeAll(env.DB.prepare(
+      `SELECT pve_path AS path, COUNT(*) AS cnt FROM page_view_events
+        WHERE pve_date >= ? AND pve_is_landing = 1${botWhere}
+        GROUP BY pve_path ORDER BY cnt DESC, path ASC LIMIT 10`
+    ).bind(from).all()),
     env.DB.prepare(
       "SELECT wr_id, wr_subject, wr_artist, ca_name, wr_hit, COALESCE(play_count, 0) AS play_count, COALESCE(like_count, 0) AS like_count FROM posts WHERE bo_table = 'music' AND status = 'active' AND wr_status = 'published' ORDER BY (wr_hit + COALESCE(play_count, 0) * 2) DESC, wr_hit DESC LIMIT 10"
     ).all(),
@@ -3932,18 +4041,62 @@ async function handleAdminAnalytics(request, env) {
     env.DB.prepare("SELECT COALESCE(NULLIF(ca_name, ''), '미분류') AS name, COUNT(*) AS cnt FROM posts WHERE bo_table = 'music' AND status = 'active' AND wr_status = 'published' GROUP BY name ORDER BY cnt DESC").all(),
     env.DB.prepare('SELECT bo_table AS name, COUNT(*) AS cnt FROM posts GROUP BY bo_table ORDER BY cnt DESC').all(),
   ]);
+
   const byDate = {};
   for (const r of pvRes.results || []) byDate[r.pv_date] = r;
-  const daily = days.map((d) => ({ date: d, views: Number(byDate[d]?.pv_views || 0), visitors: Number(byDate[d]?.pv_visitors || 0) }));
+  const evByDate = {};
+  for (const r of evRes.results || []) evByDate[r.date] = r;
+  const daily = days.map((d) => {
+    const pv = byDate[d];
+    const ev = evByDate[d];
+    let views = Number(pv?.pv_views || 0);
+    let visitors = Number(pv?.pv_visitors || 0);
+    if (!pv && ev && Number(ev.views || 0) > 0) {
+      // 일별 집계 행이 없을 때만 개별 기록으로 대체(정상 운영에서는 page_views 가 항상 함께 갱신됨)
+      const evViews = Number(ev.views || 0);
+      const evVisitors = Number(ev.visitors || 0);
+      views = excludeBots ? Math.max(0, evViews - Number(ev.bot_views || 0)) : evViews;
+      visitors = excludeBots ? Math.max(0, evVisitors - Number(ev.bot_visitors || 0)) : evVisitors;
+    } else if (excludeBots && ev && Number(ev.views || 0) > 0) {
+      // v5.4 배포 당일 이전 집계(무손실)는 유지하고, 배포 이후 기록된 봇만 빼서 보여준다.
+      views = Math.max(0, views - Number(ev.bot_views || 0));
+      visitors = Math.max(0, visitors - Number(ev.bot_visitors || 0));
+    }
+    return { date: d, views, visitors };
+  });
   const totals14 = daily.reduce((a, d) => ({ views: a.views + d.views, visitors: a.visitors + d.visitors }), { views: 0, visitors: 0 });
   const todayRow = daily[daily.length - 1] || { views: 0, visitors: 0 };
+
+  const trafficDefs = [
+    { key: 'google', label: '구글 검색' },
+    { key: 'naver', label: '네이버 검색' },
+    { key: 'daum', label: '다음/기타 검색' },
+    { key: 'social', label: 'SNS' },
+    { key: 'direct', label: '직접 접속' },
+    { key: 'other', label: '기타 외부' },
+  ];
+  const typeMap = {};
+  for (const r of typeRes.results || []) typeMap[String(r.type || 'direct')] = Number(r.cnt || 0);
+  const trafficTotal = Object.values(typeMap).reduce((a, n) => a + n, 0);
+  const trafficItems = trafficDefs.map((t) => {
+    const count = Number(typeMap[t.key] || 0);
+    return { ...t, count, pct: trafficTotal > 0 ? Math.round((count / trafficTotal) * 1000) / 10 : 0 };
+  });
+  const traffic = {
+    total: trafficTotal,
+    items: trafficItems,
+    top_referrers: (hostRes.results || []).map((r) => ({ host: r.host, type: r.type, cnt: Number(r.cnt || 0) })),
+    top_landing: (landingRes.results || []).map((r) => ({ path: r.path, cnt: Number(r.cnt || 0) })),
+  };
   const s = summaryRes || {};
   return json({
     today,
     range: { from, to: today },
+    bot_filter: { exclude_bots: excludeBots, mode: excludeBots ? 'exclude_bots' : 'include_all' },
     daily,
     totals_14d: totals14,
     today_stats: todayRow,
+    traffic,
     top_songs: songsRes.results || [],
     top_keywords: kwRes.results || [],
     summary: {
@@ -5201,3 +5354,6 @@ async function handleAdminUpdatePromote(request, env, prId) {
   await logAudit(env, adminAuth.user.mb_id, 'promote', `홍보 신청 #${prId} → ${status}${linkedType ? ` (연결 ${linkedType} #${linkedId})` : ''}`.slice(0, 200));
   return json({ ok: true, pr_id: prId, pr_status: status, linked_type: linkedType, linked_id: linkedId });
 }
+
+// v5.4: 리퍼러·봇 분류 단위 테스트용 named export (Worker 기본 핸들러는 default export)
+export { classifyReferrer, isBotUserAgent };
