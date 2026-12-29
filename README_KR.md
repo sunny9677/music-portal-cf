@@ -157,3 +157,11 @@ music-portal-cf/
 - 원인: `/song/:id` JSON-LD의 `VideoObject.uploadDate`(그리고 `MusicRecording.datePublished`)가 `created_at.slice(0, 10)` 즉 날짜만(`2026-12-29`) 들어가 있었음.
 - 수정: `toIsoDateTime(value, fallbackYear)` 헬퍼 추가 — D1 `posts.created_at`(UTC `datetime('now')`, `YYYY-MM-DD HH:MM:SS`)을 시간대가 있는 ISO-8601(`2026-12-29T06:22:16.000Z`)로 변환. `YYYY-MM-DD`만 있으면 `T00:00:00.000Z`, 이미 시간대가 있으면 정규화만. 파싱 불가·빈 값·미래(+1일 초과) 값은 `release_year` → `YYYY-01-01T00:00:00.000Z`, 그것도 없으면 개장일 `2026-12-26T00:00:00.000Z`로 대체.
 - DB·라우트 변경 없음(읽기 전용 변환), 기존 데이터 무손상.
+
+## v5.5 아티스트 페이지 '수집 예정 (앨범별)' · 중복 곡 정리
+
+- **아티스트 페이지 `수집 예정 (앨범별)` 섹션** — 기존 아티스트 페이지(`/artist/:slug`)에서 이미 등록된 곡(재생 가능)은 맨 위 `대표곡` 그대로 두고, 그 아래에 `수집 예정 (앨범별)` 카드를 추가합니다. `수집 예정` 배지 · `영상·해설 순차 등록 예정 — 앨범별 수록곡 제목만 먼저 안내합니다.` 안내 1줄 · 앨범(발매연도 · 정규/싱글 등)별 카드에 수록곡 제목만 순번 목록으로 보여주며, `접기/펼치기` 버튼으로 접을 수 있습니다. 수집 예정 곡은 게시글이 아니므로 **빈 `/song/*` 페이지는 만들지 않습니다**(SEO 보호). 모바일 390px에서 가로 넘침 0.
+- **DB (무손실·멱등)** — `artist_upcoming_tracks` 테이블 신설(수집 예정 630곡 · 419 아티스트 그룹). `aut_no`(마스터 표 번호 371~1000, UNIQUE) · `artist_id`(=`artists.artist_slug`) · 앨범명/순번/유형/발매연도 · `sort_order` · 곡 제목 · `track_genre` · `release_year` · `era_decade` · `verified` · `batch` · `confidence`. `ensureSchema()` 버전 55, `migrate_v55.sql`에 DDL + 630곡 `INSERT OR IGNORE` + `schema_version=55` 수록(재실행해도 중복 없음).
+- **API** — `GET /api/artists/:slug` 응답에 `upcoming`(앨범별 그룹 배열 `{album, album_seq, album_type, album_year, tracks[{no, title, release_year, era_decade, verified}]}`)과 `upcoming_count`가 추가됩니다. 기존 `artist`·`songs` 키와 값은 그대로입니다. 테이블이 없는 DB에서도 오류 없이 `upcoming: []`을 반환합니다.
+- **노출 범위** — 라이브 `artists` 30명 전원의 `artist_slug`가 `artist_display.json`의 `artist_id`와 매칭되어 **30명 / 159곡**이 아티스트 페이지에 노출됩니다. 나머지 아티스트 그룹(389개 · 471곡, 아직 `artists` 행이 없는 가수 포함)은 같은 테이블에 그대로 보존되어 향후 아티스트 행을 만들면 자동으로 표시됩니다.
+- **중복 정리** — 라이브에 중복 등록돼 있던 `Clair de Lune`(Claude Debussy) 2건 중 메타데이터가 완성된 `wr_id #330`(연대 1900s · `title_ko` 달빛 · 태그 6종 · 해설 222자)을 유지하고, `wr_id #398`(연대 공란 · 태그 3종 · 해설 201자)을 삭제했습니다. 백업은 `work/omp-v55/clair_de_lune_backup.json`. 정리 후 전체 게시글 **429 → 428건**, 음악 단곡 **370 → 369건**.
