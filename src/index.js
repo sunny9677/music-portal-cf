@@ -212,7 +212,7 @@ function ensureSchema(env) {
       //   → 콜드 스타트(isolate 재시작)마다 DDL·ALTER 수십 개를 직렬 실행하던 병목 제거
       try {
         const ver = await db.prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'schema_version'").first();
-        if (ver && Number(ver.setting_value) >= 54) return;
+        if (ver && Number(ver.setting_value) >= 55) return;
       } catch (e) { /* site_settings 미존재(신규 DB) → 아래 전체 적용 */ }
 
       const ddl = [
@@ -480,6 +480,30 @@ function ensureSchema(env) {
         )`,
         `CREATE INDEX IF NOT EXISTS idx_promote_requests_status ON promote_requests(pr_status, pr_id DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_promote_requests_mb ON promote_requests(mb_id, pr_id DESC)`,
+        // v5.5: 아티스트 페이지 '수집 예정 (앨범별)' — 곡 제목만 보관, 빈 /song/* 페이지는 만들지 않는다
+        `CREATE TABLE IF NOT EXISTS artist_upcoming_tracks (
+          aut_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          aut_no INTEGER NOT NULL UNIQUE,
+          artist_id TEXT NOT NULL,
+          artist_name TEXT NOT NULL DEFAULT '',
+          genre TEXT NOT NULL DEFAULT '',
+          country TEXT NOT NULL DEFAULT '',
+          artist_origin TEXT NOT NULL DEFAULT '',
+          album TEXT NOT NULL DEFAULT '',
+          album_seq TEXT NOT NULL DEFAULT '',
+          album_type TEXT NOT NULL DEFAULT '',
+          album_year INTEGER,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          title TEXT NOT NULL,
+          track_genre TEXT NOT NULL DEFAULT '',
+          release_year INTEGER,
+          era_decade TEXT NOT NULL DEFAULT '',
+          verified INTEGER NOT NULL DEFAULT 0,
+          batch INTEGER,
+          confidence TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_aut_artist ON artist_upcoming_tracks(artist_id, sort_order, aut_id)`,
       ];
       // D1 batch 로 한 번에 적용 (실패 시 개별 실행 폴백)
       try {
@@ -575,7 +599,7 @@ function ensureSchema(env) {
         ]);
       } catch (e) { console.error('v53 payment settings seed:', e); }
       try {
-        await db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('schema_version', '54', datetime('now'))").run();
+        await db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('schema_version', '55', datetime('now'))").run();
       } catch (e) { console.error('schema_version:', e); }
     })().catch((e) => { schemaPromises.delete(db); throw e; });
     schemaPromises.set(db, p);
@@ -2141,7 +2165,28 @@ async function handleGetArtist(env, slug) {
     .prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.artist_slug = ? AND p.status='active' AND p.wr_status='published' ORDER BY p.release_year DESC, p.wr_hit DESC`)
     .bind(slug)
     .all();
-  return json({ artist, songs: songs || [] });
+  // v5.5: '수집 예정 (앨범별)' — 아직 영상·해설이 없는 곡 제목만 앨범별로 묶어 반환(빈 /song/* 페이지 없음)
+  let upcoming = [];
+  let upcomingCount = 0;
+  try {
+    const { results: upRows } = await env.DB
+      .prepare('SELECT aut_no AS no, album, album_seq, album_type, album_year, title, release_year, era_decade, verified FROM artist_upcoming_tracks WHERE artist_id = ? ORDER BY sort_order ASC, aut_id ASC')
+      .bind(slug)
+      .all();
+    const albumIdx = new Map();
+    for (const r of upRows || []) {
+      const key = `${r.album_seq || ''}|${r.album || ''}|${r.album_year ?? ''}`;
+      let grp = albumIdx.get(key);
+      if (!grp) {
+        grp = { album: r.album || '', album_seq: r.album_seq || '', album_type: r.album_type || '', album_year: Number.isFinite(Number(r.album_year)) && r.album_year !== null ? Number(r.album_year) : null, tracks: [] };
+        albumIdx.set(key, grp);
+        upcoming.push(grp);
+      }
+      grp.tracks.push({ no: Number(r.no), title: r.title || '', release_year: r.release_year === null || r.release_year === undefined ? null : Number(r.release_year), era_decade: r.era_decade || '', verified: Number(r.verified) === 1 });
+      upcomingCount++;
+    }
+  } catch (e) { /* v5.5 테이블 미적용 DB에서도 기존 응답 그대로 */ }
+  return json({ artist, songs: songs || [], upcoming, upcoming_count: upcomingCount });
 }
 
 // =====================================================================
