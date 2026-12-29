@@ -212,7 +212,7 @@ function ensureSchema(env) {
       //   → 콜드 스타트(isolate 재시작)마다 DDL·ALTER 수십 개를 직렬 실행하던 병목 제거
       try {
         const ver = await db.prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'schema_version'").first();
-        if (ver && Number(ver.setting_value) >= 55) return;
+        if (ver && Number(ver.setting_value) >= 56) return;
       } catch (e) { /* site_settings 미존재(신규 DB) → 아래 전체 적용 */ }
 
       const ddl = [
@@ -504,6 +504,17 @@ function ensureSchema(env) {
           created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )`,
         `CREATE INDEX IF NOT EXISTS idx_aut_artist ON artist_upcoming_tracks(artist_id, sort_order, aut_id)`,
+        // v5.6: 음악사전(나무위키형 프로필·섹션·디스코그래피) — 아티스트당 1행, 기존 artists 행은 그대로 보존
+        `CREATE TABLE IF NOT EXISTS artist_encyclopedia (
+          ae_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          artist_slug TEXT NOT NULL UNIQUE,
+          profile_table TEXT NOT NULL DEFAULT '[]',
+          bio_sections TEXT NOT NULL DEFAULT '[]',
+          discography_json TEXT NOT NULL DEFAULT '[]',
+          source_note TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
       ];
       // D1 batch 로 한 번에 적용 (실패 시 개별 실행 폴백)
       try {
@@ -599,7 +610,7 @@ function ensureSchema(env) {
         ]);
       } catch (e) { console.error('v53 payment settings seed:', e); }
       try {
-        await db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('schema_version', '55', datetime('now'))").run();
+        await db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('schema_version', '56', datetime('now'))").run();
       } catch (e) { console.error('schema_version:', e); }
     })().catch((e) => { schemaPromises.delete(db); throw e; });
     schemaPromises.set(db, p);
@@ -856,6 +867,11 @@ async function handleApi(request, env, url, pathname, method, ctx) {
   if (adminPromoteMatch && method === 'PATCH') return handleAdminUpdatePromote(request, env, Number(adminPromoteMatch[1]));
 
   if (pathname === '/api/admin/artists' && method === 'POST') return handleAdminUpsertArtist(request, env);
+  // v5.6: 음악사전 일괄 반영 API (관리자 · 살랑이/제미나이 제출 JSON 검수 등록)
+  if (pathname === '/api/admin/artist-encyclopedia' && method === 'GET') return handleAdminListArtistEncyclopedia(request, env);
+  if (pathname === '/api/admin/artist-encyclopedia' && method === 'POST') return handleAdminUpsertArtistEncyclopedia(request, env);
+  const adminEncMatch = pathname.match(/^\/api\/admin\/artist-encyclopedia\/([a-z0-9-]{2,60})$/);
+  if (adminEncMatch && method === 'DELETE') return handleAdminDeleteArtistEncyclopedia(request, env, adminEncMatch[1]);
   if (pathname === '/api/admin/import' && method === 'POST') return handleAdminImport(request, env);
   if (pathname === '/api/admin/check-youtube' && method === 'POST') return handleAdminCheckYouTube(request, env);
 
@@ -1044,8 +1060,27 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
       .bind(slug)
       .first();
     if (artist) {
-      title = `${artist.name_ko} (${artist.name_en}) — 아티스트관 | OMP`;
-      desc = (artist.bio || desc).slice(0, 155);
+      // v5.6: 음악사전(프로필·섹션·디스코그래피)이 있으면 설명·구조화 데이터를 풍부하게
+      let enc = null;
+      try {
+        enc = await env.DB.prepare('SELECT bio_sections, discography_json FROM artist_encyclopedia WHERE artist_slug = ?').bind(slug).first();
+      } catch (e) { enc = null; }
+      let encDesc = '';
+      let albumNames = [];
+      if (enc) {
+        try {
+          const secs = JSON.parse(enc.bio_sections || '[]');
+          const first = Array.isArray(secs) && secs[0];
+          if (first) {
+            const body = Array.isArray(first.body) ? first.body.join(' ') : String(first.body || '');
+            encDesc = body.trim();
+          }
+          const albums = JSON.parse(enc.discography_json || '[]');
+          if (Array.isArray(albums)) albumNames = albums.map((a) => a && a.album).filter(Boolean).slice(0, 30);
+        } catch (e) {}
+      }
+      title = `${artist.name_ko} (${artist.name_en}) — 음악사전 · 프로필·앨범 | OMP`;
+      desc = String(encDesc || artist.bio || desc || '').replace(/\s+/g, ' ').slice(0, 155);
       if (artist.image_url) ogImage = artist.image_url;
       jsonLd = {
         '@context': 'https://schema.org',
@@ -1056,6 +1091,7 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
         image: ogImage,
         url: canonical,
       };
+      if (albumNames.length) jsonLd.album = albumNames.map((n) => ({ '@type': 'MusicAlbum', name: n }));
     }
   } else if (pathname === '/charts') {
     title = '차트관 (TOP 200 · 장르별 · 시대별 · 뮤직비디오) | OMP';
@@ -2158,6 +2194,277 @@ async function handleListArtists(url, env) {
   return json({ artists: results || [] });
 }
 
+// =====================================================================
+// v5.6: 음악사전(프로필 표 · 본문 섹션 · 디스코그래피) + 자동 링크 매칭
+//   · discography 트랙에 song_wr_id 가 없어도, 이 아티스트의 등록 곡(posts)과 제목을
+//     정규화 비교해 자동으로 /song/:id 링크를 붙인다. 나중에 영상이 등록되면 재작업 없이 즉시 연결.
+//   · 매칭 범위는 해당 아티스트 곡(artist_slug 일치 또는 아티스트명 일치)으로만 제한한다.
+// =====================================================================
+const TRACK_BRACKET_RE = /\([^()]*\)|\[[^\[\]]*\]|（[^（）]*）|【[^【】]*】/g;
+const TRACK_SUFFIX_TOKENS = ['officialmusicvideo', 'officiallyricvideo', 'officialvideo', 'officialaudio', 'remasteredversion', 'lyricvideo', 'musicvideo', 'remastered', 'remaster', 'official', 'lyrics', 'lyric', '가사영상', '뮤직비디오', 'audio', 'video', 'topic', '가사', 'mv', 'hd', '4k'];
+
+function normalizeTitleKey(input) {
+  let s = String(input || '').normalize('NFKC').toLowerCase();
+  // (Remastered), (feat. ...), [Official Video] 같은 부제를 반복 제거
+  for (let i = 0; i < 3; i++) {
+    const next = s.replace(TRACK_BRACKET_RE, ' ');
+    if (next === s) break;
+    s = next;
+  }
+  // 괄호 없이 붙은 'feat. ...' / 'ft. ...' 꼬리 제거
+  s = s.replace(/\s(?:feat\.?|ft\.?)\s+.*$/i, ' ');
+  s = s.replace(/&/g, ' and ');
+  let key = s.replace(/[^\p{L}\p{N}]+/gu, '');
+  // 'Official Video' · 'Lyrics' · 'Topic' 등 흔한 꼬리말 제거(남는 글자가 있을 때만)
+  for (let i = 0; i < 4; i++) {
+    const hit = TRACK_SUFFIX_TOKENS.find((tok) => key.length > tok.length && key.endsWith(tok));
+    if (!hit) break;
+    key = key.slice(0, -hit.length);
+  }
+  return key;
+}
+
+function buildArtistNameKeys(artist) {
+  const keys = new Set();
+  for (const n of [artist?.name_en, artist?.name_ko, artist?.name_local]) {
+    const k = normalizeTitleKey(n);
+    if (k) keys.add(k);
+  }
+  return keys;
+}
+
+// 곡 제목 하나에서 매칭 후보 키(원문 키 + '아티스트명 - 제목' 형태에서 아티스트명을 뗀 키)
+function titleMatchKeys(title, artistKeys) {
+  const out = new Set();
+  const base = normalizeTitleKey(title);
+  if (!base) return out;
+  out.add(base);
+  for (const ak of artistKeys || []) {
+    if (base.length > ak.length && base.startsWith(ak)) {
+      const rest = base.slice(ak.length);
+      if (rest) out.add(rest);
+    }
+  }
+  return out;
+}
+
+function parseJsonArray(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') {
+    try { const v = JSON.parse(value); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+  }
+  return [];
+}
+
+function normalizeDictValue(v) {
+  if (Array.isArray(v)) {
+    return v.map((x) => {
+      if (x && typeof x === 'object') {
+        const href = String(x.href || x.url || '').trim();
+        const text = String(x.text || x.label || href || '').trim().slice(0, 120);
+        return href && /^https?:\/\//i.test(href) ? { text, href: href.slice(0, 500) } : text;
+      }
+      return String(x ?? '').trim();
+    }).filter((x) => (typeof x === 'string' ? x !== '' : (x.text || x.href)));
+  }
+  return typeof v === 'string' ? v.trim() : (v === null || v === undefined ? '' : String(v));
+}
+
+function normalizeProfileTable(input) {
+  const out = [];
+  for (const r of parseJsonArray(input)) {
+    if (!r || typeof r !== 'object') continue;
+    const label = String(r.label || r.key || '').trim().slice(0, 60);
+    if (!label) continue;
+    let value = r.value;
+    if (value === undefined && r.links !== undefined) value = r.links;
+    out.push({ label, value: normalizeDictValue(value) });
+  }
+  return out;
+}
+
+function normalizeBioSections(input) {
+  const out = [];
+  for (const s of parseJsonArray(input)) {
+    if (!s || typeof s !== 'object') continue;
+    const heading = String(s.heading || s.title || '').trim().slice(0, 80);
+    if (!heading) continue;
+    const raw = s.body !== undefined ? s.body : (s.content !== undefined ? s.content : s.text);
+    let paragraphs = [];
+    if (Array.isArray(raw)) paragraphs = raw.map((p) => String(p ?? '').trim()).filter(Boolean);
+    else paragraphs = String(raw ?? '').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+    out.push({ id: String(s.id || '').trim().slice(0, 40), heading, body: paragraphs });
+  }
+  return out;
+}
+
+// discography / discography_json 둘 다 허용 · tracks 문자열 배열이면 객체로 정규화
+function normalizeDiscography(input) {
+  const out = [];
+  for (const a of parseJsonArray(input)) {
+    if (!a || typeof a !== 'object') continue;
+    const album = String(a.album || a.title || '').trim().slice(0, 160);
+    if (!album) continue;
+    const rawTracks = Array.isArray(a.tracks) ? a.tracks : [];
+    const tracks = [];
+    for (const t of rawTracks) {
+      if (typeof t === 'string') {
+        const title = t.trim().slice(0, 200);
+        if (title) tracks.push({ track_no: tracks.length + 1, title });
+        continue;
+      }
+      if (!t || typeof t !== 'object') continue;
+      const title = String(t.title || t.name || '').trim().slice(0, 200);
+      if (!title) continue;
+      const tno = Number(t.track_no);
+      const rec = { track_no: Number.isFinite(tno) && tno > 0 ? tno : tracks.length + 1, title };
+      if (t.note) rec.note = String(t.note).trim().slice(0, 240);
+      if (t.song_wr_id !== undefined && t.song_wr_id !== null && t.song_wr_id !== '') {
+        const id = Number(t.song_wr_id);
+        if (Number.isFinite(id) && id > 0) rec.song_wr_id = id;
+      }
+      tracks.push(rec);
+    }
+    const year = Number(a.release_year ?? a.year);
+    out.push({
+      album,
+      release_year: Number.isFinite(year) && year > 0 ? year : null,
+      type: String(a.type || '').trim().slice(0, 30),
+      label: String(a.label || '').trim().slice(0, 80),
+      description: String(a.description || a.desc || '').trim().slice(0, 500),
+      tracks,
+    });
+  }
+  return out;
+}
+
+function normalizeEncyclopediaRow(row) {
+  return {
+    artist_slug: row.artist_slug,
+    profile_table: normalizeProfileTable(row.profile_table),
+    bio_sections: normalizeBioSections(row.bio_sections),
+    discography: normalizeDiscography(row.discography_json),
+    source_note: String(row.source_note || ''),
+    updated_at: String(row.updated_at || ''),
+  };
+}
+
+// 음악사전의 discography + v5.5 upcoming 을 하나의 앨범별 작품 목록으로 합치고,
+// 등록 곡과 제목이 일치하면 자동으로 wr_id(=/song/:id 링크)를 붙인다.
+function buildArtistDiscography(enc, upcoming, pool, artist) {
+  const artistKeys = buildArtistNameKeys(artist);
+  const byWrId = new Map();
+  const byTitle = new Map();
+  const titleKeyCache = new Map();
+  const keysOfTitle = (title) => {
+    const raw = String(title || '');
+    if (!titleKeyCache.has(raw)) titleKeyCache.set(raw, titleMatchKeys(raw, artistKeys));
+    return titleKeyCache.get(raw);
+  };
+  for (const s of pool || []) {
+    const wid = Number(s.wr_id);
+    if (!Number.isFinite(wid)) continue;
+    byWrId.set(wid, s);
+    for (const k of keysOfTitle(s.wr_subject)) {
+      if (!byTitle.has(k)) byTitle.set(k, s); // 아티스트 일치·조회수 높은 순으로 먼저 들어온 곡 유지
+    }
+  }
+  const linkSong = (title, explicitId) => {
+    const tKeys = keysOfTitle(title);
+    // 수동 song_wr_id 최우선 — 단 이 아티스트 곡이면서 제목이 실제로 일치할 때만(다른 곡으로 wr_id 가 바뀐 경우 방어)
+    if (explicitId !== undefined && explicitId !== null && explicitId !== '') {
+      const sid = Number(explicitId);
+      const s = Number.isFinite(sid) ? byWrId.get(sid) : null;
+      if (s) {
+        const pKeys = keysOfTitle(s.wr_subject);
+        for (const k of tKeys) { if (pKeys.has(k)) return s; }
+      }
+    }
+    for (const k of tKeys) {
+      if (byTitle.has(k)) return byTitle.get(k);
+    }
+    return null;
+  };
+  const trackOut = (title, tt, fallbackNo) => {
+    const song = linkSong(title, tt?.song_wr_id);
+    const tno = Number(tt?.track_no);
+    return {
+      track_no: Number.isFinite(tno) && tno > 0 ? tno : fallbackNo,
+      title,
+      note: String(tt?.note || ''),
+      wr_id: song ? Number(song.wr_id) : null,
+      wr_subject: song ? song.wr_subject : null,
+      youtube_id: song ? (song.wr_youtube_id || '') : '',
+      linked: !!song,
+    };
+  };
+  const seenTitleKeys = new Set();
+  const albums = [];
+  const albumIdx = new Map();
+  const rawAlbums = enc && Array.isArray(enc.discography) ? enc.discography : [];
+  for (const a of rawAlbums) {
+    if (!a || typeof a !== 'object') continue;
+    const albumName = String(a.album || '').trim();
+    if (!albumName) continue;
+    const tracks = [];
+    for (const t of Array.isArray(a.tracks) ? a.tracks : []) {
+      const tt = typeof t === 'string' ? { title: t } : (t || {});
+      const title = String(tt.title || tt.name || '').trim();
+      if (!title) continue;
+      tracks.push(trackOut(title, tt, tracks.length + 1));
+      const tk = normalizeTitleKey(title);
+      if (tk) seenTitleKeys.add(tk);
+    }
+    const year = Number(a.release_year);
+    albums.push({
+      album: albumName,
+      release_year: Number.isFinite(year) && year > 0 ? year : null,
+      type: String(a.type || ''),
+      label: String(a.label || ''),
+      description: String(a.description || ''),
+      album_seq: String(a.album_seq || ''),
+      tracks,
+    });
+    const ak = normalizeTitleKey(albumName);
+    if (ak && !albumIdx.has(ak)) albumIdx.set(ak, albums.length - 1);
+  }
+  // v5.5 artist_upcoming_tracks(630곡) 흡수 — 이미 디스코그래피에 있는 곡은 건너뛴다
+  for (const g of upcoming || []) {
+    const akey = normalizeTitleKey(g.album);
+    for (const t of g.tracks || []) {
+      const title = String(t.title || '').trim();
+      const tk = normalizeTitleKey(title);
+      if (!title || !tk || seenTitleKeys.has(tk)) continue;
+      let idx = akey ? albumIdx.get(akey) : undefined;
+      if (idx === undefined) {
+        albums.push({
+          album: g.album || '앨범',
+          release_year: g.album_year ?? null,
+          type: g.album_type || '',
+          label: '',
+          description: '',
+          album_seq: g.album_seq || '',
+          tracks: [],
+        });
+        idx = albums.length - 1;
+        if (akey) albumIdx.set(akey, idx);
+      }
+      albums[idx].tracks.push(trackOut(title, null, albums[idx].tracks.length + 1));
+      seenTitleKeys.add(tk);
+    }
+  }
+  const album_count = albums.length;
+  const track_count = albums.reduce((n, a) => n + a.tracks.length, 0);
+  const linked_count = albums.reduce((n, a) => n + a.tracks.reduce((m, t) => m + (t.linked ? 1 : 0), 0), 0);
+  return {
+    has_encyclopedia: !!(enc && ((enc.profile_table || []).length || (enc.bio_sections || []).length || rawAlbums.length)),
+    albums,
+    album_count,
+    track_count,
+    linked_count,
+  };
+}
+
 async function handleGetArtist(env, slug) {
   const artist = await env.DB.prepare('SELECT * FROM artists WHERE artist_slug = ?').bind(slug).first();
   if (!artist) return json({ error: '아티스트를 찾을 수 없습니다.' }, 404);
@@ -2186,7 +2493,95 @@ async function handleGetArtist(env, slug) {
       upcomingCount++;
     }
   } catch (e) { /* v5.5 테이블 미적용 DB에서도 기존 응답 그대로 */ }
-  return json({ artist, songs: songs || [], upcoming, upcoming_count: upcomingCount });
+
+  // v5.6: 음악사전 행(있으면) — 테이블 미적용 DB에서도 기존 응답 그대로
+  let encRow = null;
+  try {
+    encRow = await env.DB.prepare('SELECT artist_slug, profile_table, bio_sections, discography_json, source_note, updated_at FROM artist_encyclopedia WHERE artist_slug = ?').bind(slug).first();
+  } catch (e) { encRow = null; }
+  const encyclopedia = encRow ? normalizeEncyclopediaRow(encRow) : null;
+
+  // 자동 링크 매칭용 등록 곡 풀 — 이 아티스트 곡(artist_slug 일치 또는 아티스트명 일치)만 사용
+  let matchPool = songs || [];
+  try {
+    const nameVals = [...new Set([artist.name_ko, artist.name_en, artist.name_local].map((v) => String(v || '').trim()).filter(Boolean))];
+    if (nameVals.length) {
+      const inPh = nameVals.map(() => 'lower(?)').join(', ');
+      const { results: extra } = await env.DB
+        .prepare(`SELECT ${SONG_COLS_LITE} FROM posts p WHERE p.status='active' AND p.wr_status='published' AND (p.artist_slug = ? OR lower(trim(p.wr_artist)) IN (${inPh})) ORDER BY CASE WHEN p.artist_slug = ? THEN 0 ELSE 1 END, p.wr_hit DESC, p.wr_id ASC`)
+        .bind(slug, ...nameVals.map((v) => v.toLowerCase()), slug)
+        .all();
+      matchPool = extra || matchPool;
+    }
+  } catch (e) { matchPool = songs || []; }
+
+  const discography = buildArtistDiscography(encyclopedia, upcoming, matchPool, artist);
+  const encyclopediaOut = encyclopedia ? {
+    artist_slug: encyclopedia.artist_slug,
+    profile_table: encyclopedia.profile_table,
+    bio_sections: encyclopedia.bio_sections,
+    source_note: encyclopedia.source_note,
+    updated_at: encyclopedia.updated_at,
+  } : null;
+  return json({ artist, songs: songs || [], upcoming, upcoming_count: upcomingCount, encyclopedia: encyclopediaOut, discography });
+}
+
+// v5.6: 관리자 음악사전 API
+async function handleAdminListArtistEncyclopedia(request, env) {
+  const auth = await getCurrentUser(request, env);
+  if (!auth || auth.user.mb_level < 10) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const { results } = await env.DB.prepare(
+    `SELECT e.artist_slug, a.name_ko, a.name_en, e.updated_at, length(e.profile_table) AS profile_len, length(e.bio_sections) AS bio_len, length(e.discography_json) AS disc_len
+     FROM artist_encyclopedia e LEFT JOIN artists a ON a.artist_slug = e.artist_slug ORDER BY e.updated_at DESC, e.artist_slug ASC`
+  ).all();
+  return json({ items: results || [], total: (results || []).length });
+}
+
+async function upsertArtistEncyclopediaItem(env, item) {
+  if (!item || typeof item !== 'object') return { ok: false, error: '항목이 객체가 아닙니다.' };
+  const slug = String(item.artist_slug || '').trim().toLowerCase();
+  if (!/^[a-z0-9-]{2,60}$/.test(slug)) return { ok: false, artist_slug: slug, error: 'artist_slug 형식 오류(영문 소문자/숫자/하이픈)' };
+  const exists = await env.DB.prepare('SELECT artist_slug FROM artists WHERE artist_slug = ?').bind(slug).first();
+  if (!exists) return { ok: false, artist_slug: slug, error: 'artists 테이블에 없는 아티스트입니다.' };
+  const profile_table = normalizeProfileTable(item.profile_table);
+  const bio_sections = normalizeBioSections(item.bio_sections);
+  const discography = normalizeDiscography(item.discography_json !== undefined ? item.discography_json : item.discography);
+  const source_note = String(item.source_note || '').trim().slice(0, 1000);
+  if (!profile_table.length && !bio_sections.length && !discography.length) return { ok: false, artist_slug: slug, error: 'profile_table · bio_sections · discography 중 하나 이상이 필요합니다.' };
+  const pJson = JSON.stringify(profile_table);
+  const bJson = JSON.stringify(bio_sections);
+  const dJson = JSON.stringify(discography);
+  if (pJson.length + bJson.length + dJson.length > 400000) return { ok: false, artist_slug: slug, error: '데이터가 너무 큽니다(최대 400KB).' };
+  await env.DB.prepare(
+    `INSERT INTO artist_encyclopedia (artist_slug, profile_table, bio_sections, discography_json, source_note, updated_at)
+     VALUES (?, ?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(artist_slug) DO UPDATE SET profile_table=excluded.profile_table, bio_sections=excluded.bio_sections, discography_json=excluded.discography_json, source_note=excluded.source_note, updated_at=datetime('now')`
+  ).bind(slug, pJson, bJson, dJson, source_note).run();
+  return { ok: true, artist_slug: slug, profile_rows: profile_table.length, sections: bio_sections.length, albums: discography.length, tracks: discography.reduce((n, a) => n + a.tracks.length, 0) };
+}
+
+async function handleAdminUpsertArtistEncyclopedia(request, env) {
+  const auth = await getCurrentUser(request, env);
+  if (!auth || auth.user.mb_level < 10) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const body = await readJsonBody(request);
+  const items = Array.isArray(body) ? body : (Array.isArray(body?.items) ? body.items : [body]);
+  if (!items.length || items.length > 60) return json({ error: '1~60명의 아티스트 항목이 필요합니다.' }, 400);
+  const results = [];
+  let updated = 0;
+  for (const item of items) {
+    const r = await upsertArtistEncyclopediaItem(env, item);
+    results.push(r);
+    if (r.ok) updated++;
+  }
+  if (updated) { try { await logAudit(env, auth.user.mb_id, 'encyclopedia', `음악사전 ${updated}명 반영`); } catch (e) {} }
+  return json({ ok: updated === items.length, updated, failed: items.length - updated, results });
+}
+
+async function handleAdminDeleteArtistEncyclopedia(request, env, slug) {
+  const auth = await getCurrentUser(request, env);
+  if (!auth || auth.user.mb_level < 10) return json({ error: '관리자 권한이 필요합니다.' }, 403);
+  const r = await env.DB.prepare('DELETE FROM artist_encyclopedia WHERE artist_slug = ?').bind(slug).run();
+  return json({ ok: true, artist_slug: slug, deleted: Number(r?.meta?.changes || 0) });
 }
 
 // =====================================================================
