@@ -1490,3 +1490,105 @@ html[data-view-mode="mobile"] .admin-nav-items .admin-nav-btn { width: auto; fle
   .upcoming-head { align-items: flex-start; }
   .upcoming-title-row h2 { font-size: 16px; }
 }
+
+/* =====================================================================
+   v5.6: 아티스트 페이지 「음악사전」 — 가수명 옆 [작품 · 앨범] 버튼 · 기본 정보 표 ·
+   목차/접기 섹션 · 디스코그래피(앨범별 작품 목록) · 다크/라이트 · 모바일 390px
+   ===================================================================== */
+.artist-hero-panel .hero-banner { margin-bottom: 0; }
+.hero-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+.hero-title-row h1 { margin: 6px 0 8px; overflow-wrap: anywhere; }
+.artist-album-btn {
+  display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto;
+  background: #F5C518; color: #1b1540; border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 99px; padding: 6px 14px; font-size: 13.5px; font-weight: 800; line-height: 1.3;
+  cursor: pointer; white-space: nowrap; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  transition: background .15s ease, transform .1s ease;
+}
+.artist-album-btn:hover { background: #ffd633; }
+.artist-album-btn:active { transform: translateY(1px); }
+.artist-album-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.artist-album-btn[aria-expanded="true"] { box-shadow: 0 0 0 2px #fff inset, 0 4px 12px rgba(0, 0, 0, 0.28); }
+
+.dict-panel { min-width: 0; }
+.dict-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; margin-bottom: 10px; }
+.dict-head h2 { margin: 0; font-size: 17px; font-weight: 800; color: var(--navy); }
+.dict-updated { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.dict-table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0 0 14px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: 13.5px; }
+.dict-table th, .dict-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; text-align: left; overflow-wrap: anywhere; word-break: break-word; }
+.dict-table th { width: 118px; background: var(--surface-alt); color: var(--navy); font-weight: 800; font-size: 12.5px; }
+.dict-table td { color: var(--text); }
+.dict-table tr:last-child th, .dict-table tr:last-child td { border-bottom: 0; }
+.dict-link { color: var(--purple-bright); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.dict-sep { color: var(--muted); margin: 0 4px; }
+.dict-toc { border: 1px solid var(--border); background: var(--surface-alt); border-radius: 10px; padding: 10px 12px; margin: 0 0 14px; }
+.dict-toc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.dict-toc-head h3 { margin: 0; font-size: 13.5px; font-weight: 800; color: var(--navy); }
+.dict-toggle-all { padding: 4px 10px; font-size: 12px; }
+.dict-toc ol { margin: 0; padding-left: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.dict-toc li { font-size: 13px; overflow-wrap: anywhere; }
+.dict-toc a { color: var(--purple-bright); font-weight: 700; }
+.dict-toc-no { color: var(--muted); font-weight: 800; margin-right: 2px; }
+.dict-sections { min-width: 0; }
+.dict-sec { border-top: 1px solid var(--border); padding: 10px 0 6px; scroll-margin-top: 70px; }
+.dict-sec:first-child { border-top: 0; }
+.dict-sec summary { cursor: pointer; font-size: 15px; font-weight: 800; color: var(--navy); list-style: none; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.dict-sec summary::-webkit-details-marker { display: none; }
+.dict-sec summary::after { content: '접기'; margin-left: auto; font-size: 11.5px; font-weight: 700; color: var(--muted); border: 1px solid var(--border); border-radius: 99px; padding: 1px 8px; white-space: nowrap; }
+.dict-sec:not([open]) summary::after { content: '펼치기'; }
+.dict-sec-no { color: var(--purple-bright); font-weight: 800; }
+.dict-sec-body { padding: 6px 0 2px; }
+.dict-sec-body p { margin: 0 0 8px; font-size: 14px; line-height: 1.75; color: var(--text); overflow-wrap: anywhere; word-break: break-word; }
+.dict-sec-body p:last-child { margin-bottom: 0; }
+.dict-source { margin: 12px 0 0; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+
+.artist-tabs-panel { min-width: 0; }
+.artist-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--border); margin: -2px 0 14px; }
+.artist-tab {
+  display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent;
+  color: var(--muted); font-size: 14px; font-weight: 800; padding: 9px 12px 10px;
+  border-bottom: 3px solid transparent; margin-bottom: -2px; cursor: pointer; border-radius: 8px 8px 0 0;
+  max-width: 100%; white-space: normal; text-align: left;
+}
+.artist-tab:hover { color: var(--navy); background: var(--surface-alt); }
+.artist-tab.is-active { color: var(--navy); border-bottom-color: var(--accent); }
+.artist-tab:focus-visible { outline: 2px solid var(--purple-bright); outline-offset: 2px; }
+.artist-tab-count { font-size: 11.5px; font-weight: 700; color: var(--muted); background: var(--surface-alt); border: 1px solid var(--border); border-radius: 99px; padding: 1px 8px; white-space: nowrap; }
+.artist-tab.is-active .artist-tab-count { color: var(--navy); border-color: var(--accent); }
+.artist-tab-panel { min-width: 0; }
+
+.disc-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; margin-bottom: 4px; }
+.disc-title { margin: 0; font-size: 17px; font-weight: 800; color: var(--navy); }
+.disc-count { font-size: 12px; font-weight: 700; color: var(--muted); }
+.disc-note { margin: 0 0 12px; font-size: 12.5px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere; }
+.disc-empty { margin: 0; font-size: 13.5px; color: var(--muted); }
+.album-list { display: flex; flex-direction: column; gap: 12px; }
+.album-card { min-width: 0; background: var(--surface-alt); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.album-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.album-name { margin: 0; font-size: 15.5px; font-weight: 800; color: var(--navy); overflow-wrap: anywhere; word-break: break-word; }
+.album-meta { font-size: 12px; font-weight: 700; color: var(--muted); overflow-wrap: anywhere; }
+.album-desc { margin: 6px 0 0; font-size: 13px; line-height: 1.65; color: var(--text); opacity: .9; overflow-wrap: anywhere; word-break: break-word; }
+.album-tracks { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 2px 18px; }
+.album-track { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: baseline; gap: 2px 6px; font-size: 13.5px; padding: 4px 0; border-top: 1px dashed var(--border); min-width: 0; }
+.album-track-no { color: var(--muted); font-weight: 700; font-size: 12px; text-align: right; }
+.album-track-main { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+.album-track-title { font-weight: 700; color: var(--text); overflow-wrap: anywhere; word-break: break-word; }
+.album-track-note { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.album-track-link { font-size: 12px; font-weight: 800; color: #1b1540; background: var(--accent); border-radius: 99px; padding: 1px 9px; white-space: nowrap; }
+.album-track-link:hover { filter: brightness(1.08); }
+.album-track-link:focus-visible { outline: 2px solid var(--purple-bright); outline-offset: 2px; }
+.album-track-soon { font-size: 11px; color: var(--muted); white-space: nowrap; opacity: .8; }
+.album-track.is-linked .album-track-title { color: var(--navy); }
+
+@media (max-width: 640px) {
+  .hero-title-row { gap: 6px 10px; }
+  .hero-title-row h1 { font-size: 22px; }
+  .artist-album-btn { font-size: 13px; padding: 6px 12px; }
+  .dict-table th { width: 92px; font-size: 11.5px; padding: 7px 8px; }
+  .dict-table td { padding: 7px 8px; font-size: 13px; }
+  .album-tracks { grid-template-columns: minmax(0, 1fr); }
+  .album-card { padding: 10px 12px; }
+  .artist-tab { font-size: 13px; padding: 8px 9px 9px; }
+  .artist-tab-count { font-size: 10.5px; padding: 1px 6px; }
+  .disc-title { font-size: 16px; }
+}

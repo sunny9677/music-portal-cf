@@ -1043,22 +1043,155 @@ async function renderArtists(params) {
   root().innerHTML = `<div class="panel"><div class="panel-head"><h2>글로벌 아티스트 디렉토리</h2></div><div class="index-bar"><a class="idx-btn ${!ko && !en ? 'active' : ''}" href="/artists" data-link="/artists">전체</a>${KO_INITIALS.map((c) => `<a class="idx-btn ${ko === c ? 'active' : ''}" href="/artists?initial_ko=${encodeURIComponent(c)}" data-link="/artists?initial_ko=${encodeURIComponent(c)}">${c}</a>`).join('')}${EN_INITIALS.map((c) => `<a class="idx-btn ${en === c ? 'active' : ''}" href="/artists?initial_en=${c}" data-link="/artists?initial_en=${c}">${c}</a>`).join('')}</div><div class="card-grid">${(data.artists || []).map((a) => `<a class="song-card" href="/artist/${esc(a.artist_slug)}" data-link="/artist/${esc(a.artist_slug)}"><img src="${esc(a.image_url)}" alt="${esc(a.name_ko)}" loading="lazy" /><div class="song-card-body"><div class="song-card-title">${esc(a.name_ko)}</div><div class="song-card-artist">${esc(a.name_en)} · ${esc(a.country)}</div></div></a>`).join('')}</div></div>`;
 }
 
+const ALBUM_TYPE_LABELS = { album: '정규 앨범', ep: '미니 앨범', single: '싱글', compilation: '컴필레이션', live: '라이브', repackage: '리패키지', ost: 'OST' };
+function albumTypeLabel(type) {
+  const k = String(type || '').trim();
+  if (!k) return '';
+  return ALBUM_TYPE_LABELS[k.toLowerCase()] || k;
+}
+function dictValueHtml(v) {
+  const one = (x) => {
+    if (x && typeof x === 'object') {
+      const text = esc(String(x.text || x.label || x.href || ''));
+      const href = String(x.href || x.url || '');
+      if (/^https?:\/\//i.test(href)) return `<a class="dict-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+      return text;
+    }
+    return esc(String(x ?? ''));
+  };
+  if (Array.isArray(v)) return v.filter((x) => x !== null && x !== undefined && (typeof x === 'object' || String(x).trim() !== '')).map(one).join('<span class="dict-sep">·</span>');
+  return one(v);
+}
+function dictSectionParagraphs(body) {
+  if (Array.isArray(body)) return body.map((p) => String(p ?? '').trim()).filter(Boolean);
+  return String(body || '').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+}
+
 async function renderArtistDetail(slug) {
-  const data = await api(`/api/artists/${encodeURIComponent(slug)}`); const a = data.artist;
-  // v5.5: '수집 예정 (앨범별)' — 등록곡(재생 가능) 아래에 제목만 안내. 빈 /song/* 페이지는 만들지 않는다.
-  const upcomingAlbums = Array.isArray(data.upcoming) ? data.upcoming : [];
-  const upcomingCount = upcomingAlbums.reduce((n, g) => n + ((g.tracks || []).length), 0);
-  const upcomingHtml = upcomingCount ? `<section class="panel upcoming-section" id="artistUpcoming" aria-labelledby="upcomingTitle" data-upcoming-count="${upcomingCount}">
-    <div class="upcoming-head"><div class="upcoming-title-row"><h2 id="upcomingTitle">수집 예정 (앨범별)</h2><span class="upcoming-badge">수집 예정</span><span class="upcoming-count">${upcomingCount}곡</span></div><button type="button" id="btnToggleUpcoming" class="btn upcoming-toggle" aria-expanded="true" aria-controls="upcomingBody">접기</button></div>
-    <p class="upcoming-note">영상·해설 순차 등록 예정 — 앨범별 수록곡 제목만 먼저 안내합니다.</p>
-    <div id="upcomingBody" class="upcoming-body">${upcomingAlbums.map((g) => {
-      const meta = [g.album_year ? String(g.album_year) : '', g.album_seq || ''].filter(Boolean).join(' · ');
-      return `<div class="upcoming-album"><div class="upcoming-album-head"><strong class="upcoming-album-name">${esc(g.album || '앨범')}</strong>${meta ? `<span class="upcoming-album-meta">${esc(meta)}</span>` : ''}</div><ol class="upcoming-tracks">${(g.tracks || []).map((t) => `<li class="upcoming-track">${esc(t.title)}</li>`).join('')}</ol></div>`;
-    }).join('')}</div>
-  </section>` : '';
-  root().innerHTML = `<div class="panel"><div class="hero-banner"><div><div class="hero-kicker">${esc(a.continent)} · ${esc(a.country)}</div><h1>${esc(a.name_ko)}</h1><div class="hero-artist">${esc(a.name_en)}</div><p class="hero-story">${esc(a.bio)}</p></div><img class="hero-thumb" src="${esc(a.image_url)}" alt="${esc(a.name_ko)}" /></div><h2>대표곡 (${data.songs.length})</h2><div class="card-grid">${data.songs.map(songCardHtml).join('')}</div></div>${upcomingHtml}`;
-  const upBtn = $('#btnToggleUpcoming');
-  if (upBtn) upBtn.addEventListener('click', () => { const body = $('#upcomingBody'); if (!body) return; const expanded = upBtn.getAttribute('aria-expanded') === 'true'; body.hidden = expanded; upBtn.setAttribute('aria-expanded', expanded ? 'false' : 'true'); upBtn.textContent = expanded ? '펼치기' : '접기'; });
+  const data = await api(`/api/artists/${encodeURIComponent(slug)}`);
+  const a = data.artist;
+  const songs = Array.isArray(data.songs) ? data.songs : [];
+  // v5.6: 음악사전(기본 정보 표·목차·본문 섹션) + 디스코그래피(앨범별 작품 목록)
+  //   · v5.5 artist_upcoming_tracks 는 서버에서 discography 로 합쳐서 내려온다('수집 예정' 문구 제거)
+  const enc = data.encyclopedia || null;
+  const disc = data.discography || { albums: [] };
+  const albums = Array.isArray(disc.albums) ? disc.albums : [];
+  const hasDict = !!(enc && ((enc.profile_table || []).length || (enc.bio_sections || []).length));
+  const albumCount = albums.length;
+  const trackCount = albums.reduce((n, al) => n + ((al.tracks || []).length), 0);
+  const linkedCount = Number(disc.linked_count || 0);
+
+  // ── 1) 음악사전 프로필 (기본 정보 표 + 목차 + 접기/펼치기 섹션) ──
+  let dictHtml = '';
+  if (hasDict) {
+    const rows = (enc.profile_table || []).map((r) => `<tr><th scope="row">${esc(r.label || '')}</th><td>${dictValueHtml(r.value)}</td></tr>`).join('');
+    const secs = enc.bio_sections || [];
+    const tocHtml = secs.map((s, i) => `<li><a href="#dict-sec-${i + 1}" data-dict-jump="dict-sec-${i + 1}"><span class="dict-toc-no">${i + 1}.</span> ${esc(s.heading || s.title || '')}</a></li>`).join('');
+    const secHtml = secs.map((s, i) => {
+      const paras = dictSectionParagraphs(s.body);
+      return `<details class="dict-sec" id="dict-sec-${i + 1}" open><summary><span class="dict-sec-no">${i + 1}.</span> ${esc(s.heading || s.title || '')}</summary><div class="dict-sec-body">${paras.map((p) => `<p>${esc(p)}</p>`).join('')}</div></details>`;
+    }).join('');
+    const updated = enc.updated_at ? String(enc.updated_at).slice(0, 10) : '';
+    dictHtml = `<section class="panel dict-panel" id="artistDictionary" aria-labelledby="dictTitle">
+      <div class="dict-head"><h2 id="dictTitle">음악사전 프로필</h2>${updated ? `<span class="dict-updated">최종 정리 ${esc(updated)}</span>` : ''}</div>
+      ${rows ? `<table class="dict-table"><tbody>${rows}</tbody></table>` : ''}
+      ${secs.length ? `<nav class="dict-toc" aria-label="목차"><div class="dict-toc-head"><h3>목차</h3><button type="button" class="btn dict-toggle-all" id="btnDictToggleAll" aria-expanded="true">전체 접기</button></div><ol>${tocHtml}</ol></nav><div class="dict-sections">${secHtml}</div>` : ''}
+      ${enc.source_note ? `<p class="dict-source">${esc(enc.source_note)}</p>` : ''}
+    </section>`;
+  }
+
+  // ── 2) 작품 · 앨범 (디스코그래피) ──
+  const albumCards = albums.map((al) => {
+    const kind = al.album_seq || albumTypeLabel(al.type);
+    const meta = [al.release_year ? String(al.release_year) : '', kind, al.label || ''].filter(Boolean).join(' · ');
+    const tracks = (al.tracks || []).map((t) => {
+      const link = (t.linked && t.wr_id)
+        ? `<a class="album-track-link" href="/song/${t.wr_id}" data-link="/song/${t.wr_id}" aria-label="${esc(t.title)} 감상하기">▶ 감상</a>`
+        : '<span class="album-track-soon">영상 준비 중</span>';
+      return `<li class="album-track${t.linked ? ' is-linked' : ''}"><span class="album-track-no">${esc(String(t.track_no ?? ''))}</span><span class="album-track-main"><span class="album-track-title">${esc(t.title)}</span>${t.note ? `<span class="album-track-note">${esc(t.note)}</span>` : ''}</span>${link}</li>`;
+    }).join('');
+    return `<article class="album-card"><div class="album-head"><h4 class="album-name">${esc(al.album || '앨범')}</h4>${meta ? `<span class="album-meta">${esc(meta)}</span>` : ''}</div>${al.description ? `<p class="album-desc">${esc(al.description)}</p>` : ''}<ol class="album-tracks">${tracks}</ol></article>`;
+  }).join('');
+  const discTitle = disc.has_encyclopedia ? '디스코그래피' : '대표 앨범 · 수록곡';
+  const albumsInner = albums.length ? `<div class="disc-head"><h3 class="disc-title">${discTitle}</h3><span class="disc-count">${albumCount}앨범 · ${trackCount}곡${linkedCount ? ` · 감상 가능 ${linkedCount}곡` : ''}</span></div>
+    <p class="disc-note">앨범별 수록곡 목록입니다. <strong>▶ 감상</strong>이 붙은 곡은 omp.kr에 등록된 영상으로 바로 이동하며, 새 영상이 등록되면 자동으로 연결됩니다.</p>
+    <div class="album-list">${albumCards}</div>` : '<p class="disc-empty">등록된 앨범 정보가 아직 없습니다.</p>';
+
+  // ── 3) 탭: 대표곡(영상) ↔ 작품 · 앨범 ──
+  const hasTabs = albums.length > 0;
+  const initialTab = (hasTabs && location.hash === '#albums') ? 'albums' : 'songs';
+  const songsInner = songs.length ? `<div class="card-grid">${songs.map(songCardHtml).join('')}</div>` : '<p class="disc-empty">아직 등록된 대표곡 영상이 없습니다.</p>';
+  const tabBtn = (name, id, label, countText) => `<button type="button" role="tab" id="${id}" class="artist-tab${initialTab === name ? ' is-active' : ''}" aria-selected="${initialTab === name ? 'true' : 'false'}" aria-controls="tabPanel${name === 'songs' ? 'Songs' : 'Albums'}" tabindex="${initialTab === name ? '0' : '-1'}">${label} <span class="artist-tab-count">${countText}</span></button>`;
+  const songsPanel = hasTabs
+    ? `<div id="tabPanelSongs" class="artist-tab-panel" role="tabpanel" aria-labelledby="tabBtnSongs"${initialTab !== 'songs' ? ' hidden' : ''}>${songsInner}</div>`
+    : songsInner;
+  const albumsPanel = hasTabs ? `<div id="tabPanelAlbums" class="artist-tab-panel" role="tabpanel" aria-labelledby="tabBtnAlbums"${initialTab !== 'albums' ? ' hidden' : ''}>${albumsInner}</div>` : '';
+
+  root().innerHTML = `<div class="panel artist-hero-panel"><div class="hero-banner"><div><div class="hero-kicker">${esc(a.continent)} · ${esc(a.country)}</div><div class="hero-title-row"><h1>${esc(a.name_ko)}</h1>${hasTabs ? `<button type="button" id="btnOpenAlbums" class="artist-album-btn" aria-controls="tabPanelAlbums" aria-expanded="${initialTab === 'albums' ? 'true' : 'false'}"><span aria-hidden="true">♪</span> 작품 · 앨범</button>` : ''}</div><div class="hero-artist">${esc(a.name_en)}</div><p class="hero-story">${esc(a.bio)}</p></div><img class="hero-thumb" src="${esc(a.image_url)}" alt="${esc(a.name_ko)}" /></div></div>
+    ${dictHtml}
+    <section class="panel artist-tabs-panel" id="artistTabs" aria-label="아티스트 작품">
+      ${hasTabs ? `<div class="artist-tabs" role="tablist" aria-label="아티스트 콘텐츠 보기">${tabBtn('songs', 'tabBtnSongs', '대표곡 (영상)', String(songs.length))}${tabBtn('albums', 'tabBtnAlbums', '작품 · 앨범', `${albumCount}앨범 · ${trackCount}곡`)}</div>` : `<div class="panel-head"><h2>대표곡 (${songs.length})</h2></div>`}
+      ${songsPanel}
+      ${albumsPanel}
+    </section>`;
+
+  // 탭 전환
+  const tabMap = { songs: { btn: $('#tabBtnSongs'), panel: $('#tabPanelSongs') }, albums: { btn: $('#tabBtnAlbums'), panel: $('#tabPanelAlbums') } };
+  const setTab = (name, opts = {}) => {
+    const target = tabMap[name];
+    if (!target || !target.btn || !target.panel) return;
+    Object.keys(tabMap).forEach((k) => {
+      const t = tabMap[k]; if (!t.btn || !t.panel) return;
+      const on = k === name;
+      t.btn.classList.toggle('is-active', on);
+      t.btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.btn.tabIndex = on ? 0 : -1;
+      t.panel.hidden = !on;
+    });
+    const ob = $('#btnOpenAlbums');
+    if (ob) ob.setAttribute('aria-expanded', name === 'albums' ? 'true' : 'false');
+    if (opts.hash !== false) { try { history.replaceState(null, '', location.pathname + location.search + (name === 'albums' ? '#albums' : '')); } catch (e) {} }
+  };
+  if (tabMap.songs.btn && tabMap.albums.btn) {
+    tabMap.songs.btn.addEventListener('click', () => setTab('songs'));
+    tabMap.albums.btn.addEventListener('click', () => setTab('albums'));
+    [tabMap.songs.btn, tabMap.albums.btn].forEach((b) => b.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      const next = b === tabMap.songs.btn ? 'albums' : 'songs';
+      setTab(next); tabMap[next].btn.focus();
+    }));
+  }
+  const openAlbumsBtn = $('#btnOpenAlbums');
+  if (openAlbumsBtn) openAlbumsBtn.addEventListener('click', () => {
+    setTab('albums');
+    const sec = $('#artistTabs');
+    if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (tabMap.albums.btn) tabMap.albums.btn.focus({ preventScroll: true });
+  });
+
+  // 목차 이동 · 전체 접기/펼치기
+  document.querySelectorAll('[data-dict-jump]').forEach((link) => link.addEventListener('click', (e) => {
+    e.preventDefault();
+    const el = document.getElementById(link.dataset.dictJump);
+    if (!el) return;
+    if (el.tagName === 'DETAILS') el.open = true;
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
+  const toggleAll = $('#btnDictToggleAll');
+  const dictSecs = [...document.querySelectorAll('#artistDictionary details.dict-sec')];
+  const syncToggleAll = () => {
+    if (!toggleAll) return;
+    const anyOpen = dictSecs.some((d) => d.open);
+    toggleAll.setAttribute('aria-expanded', anyOpen ? 'true' : 'false');
+    toggleAll.textContent = anyOpen ? '전체 접기' : '전체 펼치기';
+  };
+  if (toggleAll) toggleAll.addEventListener('click', () => {
+    const anyOpen = dictSecs.some((d) => d.open);
+    dictSecs.forEach((d) => { d.open = !anyOpen; });
+    syncToggleAll();
+  });
+  dictSecs.forEach((d) => d.addEventListener('toggle', syncToggleAll));
 }
 
 async function renderEras() {
