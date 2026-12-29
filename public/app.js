@@ -1045,7 +1045,20 @@ async function renderArtists(params) {
 
 async function renderArtistDetail(slug) {
   const data = await api(`/api/artists/${encodeURIComponent(slug)}`); const a = data.artist;
-  root().innerHTML = `<div class="panel"><div class="hero-banner"><div><div class="hero-kicker">${esc(a.continent)} · ${esc(a.country)}</div><h1>${esc(a.name_ko)}</h1><div class="hero-artist">${esc(a.name_en)}</div><p class="hero-story">${esc(a.bio)}</p></div><img class="hero-thumb" src="${esc(a.image_url)}" alt="${esc(a.name_ko)}" /></div><h2>대표곡 (${data.songs.length})</h2><div class="card-grid">${data.songs.map(songCardHtml).join('')}</div></div>`;
+  // v5.5: '수집 예정 (앨범별)' — 등록곡(재생 가능) 아래에 제목만 안내. 빈 /song/* 페이지는 만들지 않는다.
+  const upcomingAlbums = Array.isArray(data.upcoming) ? data.upcoming : [];
+  const upcomingCount = upcomingAlbums.reduce((n, g) => n + ((g.tracks || []).length), 0);
+  const upcomingHtml = upcomingCount ? `<section class="panel upcoming-section" id="artistUpcoming" aria-labelledby="upcomingTitle" data-upcoming-count="${upcomingCount}">
+    <div class="upcoming-head"><div class="upcoming-title-row"><h2 id="upcomingTitle">수집 예정 (앨범별)</h2><span class="upcoming-badge">수집 예정</span><span class="upcoming-count">${upcomingCount}곡</span></div><button type="button" id="btnToggleUpcoming" class="btn upcoming-toggle" aria-expanded="true" aria-controls="upcomingBody">접기</button></div>
+    <p class="upcoming-note">영상·해설 순차 등록 예정 — 앨범별 수록곡 제목만 먼저 안내합니다.</p>
+    <div id="upcomingBody" class="upcoming-body">${upcomingAlbums.map((g) => {
+      const meta = [g.album_year ? String(g.album_year) : '', g.album_seq || ''].filter(Boolean).join(' · ');
+      return `<div class="upcoming-album"><div class="upcoming-album-head"><strong class="upcoming-album-name">${esc(g.album || '앨범')}</strong>${meta ? `<span class="upcoming-album-meta">${esc(meta)}</span>` : ''}</div><ol class="upcoming-tracks">${(g.tracks || []).map((t) => `<li class="upcoming-track">${esc(t.title)}</li>`).join('')}</ol></div>`;
+    }).join('')}</div>
+  </section>` : '';
+  root().innerHTML = `<div class="panel"><div class="hero-banner"><div><div class="hero-kicker">${esc(a.continent)} · ${esc(a.country)}</div><h1>${esc(a.name_ko)}</h1><div class="hero-artist">${esc(a.name_en)}</div><p class="hero-story">${esc(a.bio)}</p></div><img class="hero-thumb" src="${esc(a.image_url)}" alt="${esc(a.name_ko)}" /></div><h2>대표곡 (${data.songs.length})</h2><div class="card-grid">${data.songs.map(songCardHtml).join('')}</div></div>${upcomingHtml}`;
+  const upBtn = $('#btnToggleUpcoming');
+  if (upBtn) upBtn.addEventListener('click', () => { const body = $('#upcomingBody'); if (!body) return; const expanded = upBtn.getAttribute('aria-expanded') === 'true'; body.hidden = expanded; upBtn.setAttribute('aria-expanded', expanded ? 'false' : 'true'); upBtn.textContent = expanded ? '펼치기' : '접기'; });
 }
 
 async function renderEras() {
