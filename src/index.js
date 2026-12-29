@@ -15,7 +15,7 @@
  *   · D1 스키마는 ensureSchema() 가 요청 시 1회 멱등(idempotent) 적용 — 기존 데이터 무손실
  */
 
-const APP_VERSION = '5.4';
+const APP_VERSION = '5.7';
 const SESSION_COOKIE = 'mp_session';
 const SESSION_DAYS = 7;
 const PBKDF2_ITERATIONS = 100000;
@@ -212,7 +212,7 @@ function ensureSchema(env) {
       //   → 콜드 스타트(isolate 재시작)마다 DDL·ALTER 수십 개를 직렬 실행하던 병목 제거
       try {
         const ver = await db.prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'schema_version'").first();
-        if (ver && Number(ver.setting_value) >= 56) return;
+        if (ver && Number(ver.setting_value) >= 57) return;
       } catch (e) { /* site_settings 미존재(신규 DB) → 아래 전체 적용 */ }
 
       const ddl = [
@@ -515,6 +515,8 @@ function ensureSchema(env) {
           updated_at TEXT NOT NULL DEFAULT (datetime('now')),
           created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )`,
+        // v5.7: 곡 → 아티스트 조회(posts.artist_slug) 인덱스 보강 (이미 있으면 no-op)
+        `CREATE INDEX IF NOT EXISTS idx_posts_artist ON posts(artist_slug)`,
       ];
       // D1 batch 로 한 번에 적용 (실패 시 개별 실행 폴백)
       try {
@@ -610,7 +612,7 @@ function ensureSchema(env) {
         ]);
       } catch (e) { console.error('v53 payment settings seed:', e); }
       try {
-        await db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('schema_version', '56', datetime('now'))").run();
+        await db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value, updated_at) VALUES ('schema_version', '57', datetime('now'))").run();
       } catch (e) { console.error('schema_version:', e); }
     })().catch((e) => { schemaPromises.delete(db); throw e; });
     schemaPromises.set(db, p);
@@ -941,7 +943,7 @@ async function handleSitemapXml(url, env) {
 
   const [{ results: posts }, { results: artists }] = await Promise.all([
     env.DB.prepare("SELECT wr_id, bo_table, created_at FROM posts WHERE status = 'active' AND wr_status = 'published' ORDER BY wr_id DESC LIMIT 500").all(),
-    env.DB.prepare('SELECT artist_slug FROM artists ORDER BY popularity DESC LIMIT 200').all(),
+    env.DB.prepare('SELECT artist_slug FROM artists ORDER BY popularity DESC LIMIT 1000').all(),
   ]);
 
   const urls = staticPaths.map((p) => `<url><loc>${escapeXml(origin + p)}</loc></url>`);
@@ -2585,6 +2587,219 @@ async function handleAdminDeleteArtistEncyclopedia(request, env, slug) {
 }
 
 // =====================================================================
+// v5.7: 곡 wr_artist → artists 자동 연결·생성
+//   · 새 곡 등록(POST /api/posts · POST /api/agent/ingest · POST /api/admin/import) 시
+//     wr_artist 가 artists 테이블에 없으면 artists 행을 자동 생성하고 posts.artist_slug 를 연결한다.
+//   · 논스톱 모음(content_type='mix') · 음악 게시판이 아닌 글 · 빈 이름 · 제작사 표기는 건너뛴다.
+//   · 이미 artist_slug 가 채워진 곡은 덮어쓰지 않는다.
+//   · 표기 정규화(scripts 와 migrate_v57.sql 생성 규칙과 동일):
+//       (feat. …) / feat. … 제거 → 끝 괄호는 별칭(방탄소년단 (BTS) → 방탄소년단 + BTS)
+//       → '&' ',' '/' 앞의 첫 아티스트를 리드로 사용(Simon & Garfunkel 같은 활동명은 통째로 유지)
+//   · slug 는 artist_upcoming_tracks.artist_id 와 같은 슬러그를 우선 사용 → '대표 앨범 · 수록곡' 자동 연결
+// =====================================================================
+const ARTIST_KEEP_WHOLE = { 'simon and garfunkel': 'simon-and-garfunkel', 'earth wind and fire': 'earth-wind-fire' };
+const ARTIST_NON_NAMES = new Set(['various artists', 'media right productions']);
+const ARTIST_SPECIAL_ALIAS = { 'dmitri shostakovich': 'shostakovich', 'andre rieu': 'shostakovich', '쇼스타코비치': 'shostakovich', '앙드레 류': 'shostakovich' };
+const ARTIST_MASTER_ALIAS = { 'dave brubeck quartet': 'dave-brubeck', 'nat king cole trio': 'nat-king-cole' };
+const ARTIST_KOREAN_ROMAN = { '유재하': ['Yoo Jae-ha', 'yoo-jaeha'] };
+const ARTIST_CONTINENT = {
+  KR: 'Asia', JP: 'Asia', CN: 'Asia', TW: 'Asia', HK: 'Asia', IN: 'Asia', TH: 'Asia', VN: 'Asia', PH: 'Asia', ID: 'Asia', MY: 'Asia', SG: 'Asia',
+  US: 'North America', CA: 'North America', MX: 'North America', CU: 'North America', JM: 'North America', PR: 'North America', BB: 'North America', DO: 'North America',
+  GB: 'Europe', DE: 'Europe', FR: 'Europe', IT: 'Europe', SE: 'Europe', NO: 'Europe', FI: 'Europe', PL: 'Europe', NL: 'Europe', AT: 'Europe', ES: 'Europe',
+  RU: 'Europe', IE: 'Europe', GR: 'Europe', CH: 'Europe', BE: 'Europe', DK: 'Europe', PT: 'Europe', CZ: 'Europe', HU: 'Europe',
+  CO: 'South America', BR: 'South America', AR: 'South America', CL: 'South America', PE: 'South America', VE: 'South America', EC: 'South America',
+  NG: 'Africa', ZA: 'Africa', CM: 'Africa', GH: 'Africa', KE: 'Africa', EG: 'Africa', MA: 'Africa', ET: 'Africa', SN: 'Africa', TZ: 'Africa',
+  AU: 'Oceania', NZ: 'Oceania',
+};
+const ARTIST_AUTO_BIO_RE = /^등록된 곡 \d+곡 · 상세 음악사전 정보 준비 중$/;
+const ARTIST_HANGUL_CHO = ['g', 'kk', 'n', 'd', 'tt', 'r', 'm', 'b', 'pp', 's', 'ss', '', 'j', 'jj', 'ch', 'k', 't', 'p', 'h'];
+const ARTIST_HANGUL_JUNG = ['a', 'ae', 'ya', 'yae', 'eo', 'e', 'yeo', 'ye', 'o', 'wa', 'wae', 'oe', 'yo', 'u', 'wo', 'we', 'wi', 'yu', 'eu', 'ui', 'i'];
+const ARTIST_HANGUL_JONG = ['', 'k', 'k', 'k', 'n', 'n', 'n', 't', 'l', 'k', 'm', 'p', 'l', 'l', 'l', 'l', 'm', 'p', 'p', 't', 't', 'ng', 't', 't', 'k', 't', 'p', 't'];
+
+function artistKey(input) {
+  return String(input || '').normalize('NFKC').trim().toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[.'’`´]/g, '')
+    .replace(/[^0-9a-z\uac00-\ud7a3\u3040-\u30ff\u4e00-\u9fff ]+/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+
+function parseArtistName(raw) {
+  let s = String(raw || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+  const aliases = [];
+  const tm = s.match(/\s*\(([^()]*)\)\s*$/);
+  if (tm && !/^(?:feat\.?|ft\.?|featuring|with)\b/i.test(String(tm[1] || '').trim())) {
+    aliases.push(String(tm[1] || '').trim());
+    s = s.slice(0, tm.index).trim().replace(/\s+/g, ' ');
+  }
+  s = s.replace(/\(\s*(?:feat\.?|ft\.?|featuring|with)\b[^()]*\)/gi, '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.*$/i, '').trim();
+  if (ARTIST_KEEP_WHOLE[artistKey(s)]) return { primary: s, aliases };
+  const primary = s.split(/\s+(?:&|x|×|with)\s+|,\s+|\s+\/\s+/)[0].trim();
+  return { primary, aliases };
+}
+
+function romanizeHangul(text) {
+  let out = '';
+  for (const ch of String(text || '')) {
+    const code = ch.codePointAt(0);
+    if (code >= 0xAC00 && code <= 0xD7A3) {
+      const n = code - 0xAC00;
+      out += ARTIST_HANGUL_CHO[Math.floor(n / 588)] + ARTIST_HANGUL_JUNG[Math.floor((n % 588) / 28)] + ARTIST_HANGUL_JONG[n % 28];
+    } else out += ch;
+  }
+  return out;
+}
+
+function artistSlugify(name) {
+  let s = String(name || '').normalize('NFKC');
+  if (/[\uac00-\ud7a3]/.test(s)) s = romanizeHangul(s);
+  s = s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  s = s.toLowerCase().replace(/&/g, ' and ').replace(/['’]/g, '');
+  s = s.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(/-+/g, '-');
+  return s.slice(0, 60).replace(/^-+|-+$/g, '');
+}
+
+function artistInitialEn(name) {
+  const m = String(name || '').match(/[A-Za-z]/);
+  return m ? m[0].toUpperCase() : '';
+}
+
+function artistInitialKo(name) {
+  const ch = String(name || '').trim().charAt(0);
+  if (!ch) return '';
+  const code = ch.codePointAt(0);
+  if (code >= 0xAC00 && code <= 0xD7A3) {
+    const table = ['ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
+    const basic = { 'ㄲ': 'ㄱ', 'ㄸ': 'ㄷ', 'ㅃ': 'ㅂ', 'ㅆ': 'ㅅ', 'ㅉ': 'ㅈ' };
+    const c = table[Math.floor((code - 0xAC00) / 588)] || '';
+    return basic[c] || c;
+  }
+  return '';
+}
+
+const artistLookupCache = new WeakMap();
+async function loadArtistLookup(env) {
+  const db = env.DB;
+  const cached = artistLookupCache.get(db);
+  if (cached && Date.now() - cached.ts < 30000) return cached;
+  const map = { existing: new Map(), master: new Map(), slugs: new Set(), ts: Date.now() };
+  try {
+    const { results } = await db.prepare('SELECT artist_slug, name_ko, name_en, name_local FROM artists').all();
+    for (const a of results || []) {
+      if (!a || !a.artist_slug) continue;
+      map.slugs.add(a.artist_slug);
+      for (const v of [a.name_ko, a.name_en, a.name_local, String(a.artist_slug).replace(/-/g, ' ')]) {
+        const k = artistKey(v);
+        if (k && !map.existing.has(k)) map.existing.set(k, a.artist_slug);
+      }
+    }
+  } catch (e) {}
+  for (const [k, v] of Object.entries(ARTIST_SPECIAL_ALIAS)) map.existing.set(k, v);
+  try {
+    const { results } = await db.prepare('SELECT DISTINCT artist_id, artist_name FROM artist_upcoming_tracks').all();
+    for (const r of results || []) {
+      const disp = String(r.artist_name || '');
+      const parts = [disp];
+      const m = disp.match(/^(.*?)\s*\((.+)\)\s*$/);
+      if (m) parts.push(m[1], m[2]);
+      for (const part of parts) { const k = artistKey(part); if (k && !map.master.has(k)) map.master.set(k, r.artist_id); }
+    }
+  } catch (e) {}
+  for (const [k, v] of Object.entries(ARTIST_MASTER_ALIAS)) if (!map.master.has(k)) map.master.set(k, v);
+  artistLookupCache.set(db, map);
+  return map;
+}
+
+async function createAutoArtistRow(env, lookup, slug, primary, country, youtubeId) {
+  const kr = ARTIST_KOREAN_ROMAN[primary];
+  const hasHangul = /[\uac00-\ud7a3]/.test(primary);
+  const nameKo = primary;
+  const nameEn = kr ? kr[0] : primary;
+  const nameLocal = hasHangul ? nameKo : nameEn;
+  const cc = (String(country || 'KR').toUpperCase().slice(0, 4)) || 'KR';
+  const continent = ARTIST_CONTINENT[cc] || 'Asia';
+  const row = {
+    artist_slug: slug, name_ko: nameKo, name_en: nameEn, name_local: nameLocal,
+    country: cc, continent, artist_type: 'solo',
+    initial_ko: hasHangul ? artistInitialKo(nameKo) : '',
+    initial_en: artistInitialEn(nameEn) || artistInitialEn(slug),
+    image_url: youtubeId ? `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg` : '',
+    bio: '등록된 곡 1곡 · 상세 음악사전 정보 준비 중',
+    popularity: 1,
+  };
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO artists (artist_slug, name_ko, name_en, name_local, country, continent, artist_type, initial_ko, initial_en, image_url, bio, popularity)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(row.artist_slug, row.name_ko, row.name_en, row.name_local, row.country, row.continent, row.artist_type, row.initial_ko, row.initial_en, row.image_url, row.bio, row.popularity).run();
+  lookup.slugs.add(slug);
+  for (const v of [nameKo, nameEn, nameLocal, slug.replace(/-/g, ' ')]) {
+    const k = artistKey(v);
+    if (k && !lookup.existing.has(k)) lookup.existing.set(k, slug);
+  }
+  return slug;
+}
+
+// 곡 정보로 아티스트 slug 를 찾거나(기존) 없으면 새로 만든다. 건너뛸 항목은 null.
+async function resolveSongArtistSlug(env, { wrArtist, boTable, contentType, country, youtubeId }) {
+  if (String(boTable || 'music') !== 'music') return null;
+  if (String(contentType || 'song') === 'mix') return null;
+  const raw = String(wrArtist || '').trim();
+  const rawKey = artistKey(raw);
+  if (!rawKey || ARTIST_NON_NAMES.has(rawKey)) return null;
+  const { primary, aliases } = parseArtistName(raw);
+  const cands = [primary, ...aliases.filter(Boolean), raw].map(artistKey).filter(Boolean);
+  if (!cands.length) return null;
+  const lookup = await loadArtistLookup(env);
+  for (const k of cands) { if (lookup.existing.has(k)) return lookup.existing.get(k); }
+  for (const k of cands) {
+    if (lookup.master.has(k)) {
+      const slug = lookup.master.get(k);
+      if (lookup.slugs.has(slug)) return slug;
+      if (/^[a-z0-9-]{2,60}$/.test(slug)) return createAutoArtistRow(env, lookup, slug, primary, country, youtubeId);
+    }
+  }
+  const kr = ARTIST_KOREAN_ROMAN[primary];
+  const base = (kr ? kr[1] : artistSlugify(primary)) || ('artist-' + (artistKey(primary) || 'x').split('').reduce((h, c) => ((h * 31 + c.codePointAt(0)) >>> 0), 7).toString(36));
+  let slug = base.slice(0, 60).replace(/^-+|-+$/g, '');
+  if (slug.length < 2) slug = (slug + '-artist').slice(0, 60);
+  if (lookup.slugs.has(slug)) {
+    const root = slug.slice(0, 56);
+    let i = 2;
+    while (lookup.slugs.has(`${root}-${i}`)) i++;
+    slug = `${root}-${i}`;
+  }
+  return createAutoArtistRow(env, lookup, slug, primary, country, youtubeId);
+}
+
+// 자동 생성 아티스트(‘등록된 곡 N곡 · …’ bio)만 곡 수·인기도를 다시 맞춘다. 사람이 쓴 소개문은 건드리지 않는다.
+async function refreshAutoArtistStats(env, slug) {
+  if (!slug) return;
+  try {
+    const row = await env.DB.prepare('SELECT bio FROM artists WHERE artist_slug = ?').bind(slug).first();
+    if (!row || !ARTIST_AUTO_BIO_RE.test(String(row.bio || ''))) return;
+    const c = await env.DB.prepare("SELECT COUNT(*) AS n FROM posts WHERE artist_slug = ? AND status != 'hidden'").bind(slug).first();
+    const n = Math.max(1, Number(c?.n || 0));
+    await env.DB.prepare('UPDATE artists SET bio = ?, popularity = ? WHERE artist_slug = ?')
+      .bind(`등록된 곡 ${n}곡 · 상세 음악사전 정보 준비 중`, Math.min(74, n), slug).run();
+  } catch (e) {}
+}
+
+// 새로 저장된 곡 1건에 아티스트를 연결 (artist_slug 가 비어 있을 때만 채운다)
+async function linkSongArtist(env, wrId, { boTable, contentType, wrArtist, country, youtubeId }) {
+  try {
+    const slug = await resolveSongArtistSlug(env, { wrArtist, boTable, contentType, country, youtubeId });
+    if (!slug) return null;
+    await env.DB.prepare("UPDATE posts SET artist_slug = ? WHERE wr_id = ? AND (artist_slug IS NULL OR artist_slug = '')").bind(slug, wrId).run();
+    await refreshAutoArtistStats(env, slug);
+    return slug;
+  } catch (e) {
+    console.error('linkSongArtist:', e);
+    return null;
+  }
+}
+
+// =====================================================================
 // Posts / Songs CRUD & Comments
 // =====================================================================
 
@@ -2722,8 +2937,11 @@ async function handleCreatePost(request, env) {
     .bind(bo_table, ca_name || (bo_table === 'music' ? MUSIC_CATEGORIES[0] : '일반'), content_type, duration_min, wr_status, wr_lang, title_en, title_ko, artist_en, wr_subject, wr_artist, country, release_year, era_decade, tags, yt.id, yt.url, wr_content, story_text, listening_points, auth.user.mb_id, yt.id ? 1 : 0)
     .run();
 
-  await addPointsOnce(env, auth.user.mb_id, POINT_POST_WRITE, `콘텐츠 등록: ${wr_subject.slice(0, 40)}`, 'post', String(res.meta.last_row_id));
-  return json({ wr_id: res.meta.last_row_id, wr_status, ok: true }, 201);
+  const newWrId = res.meta.last_row_id;
+  // v5.7: 음악 곡이면 wr_artist → artists 자동 생성·연결 (논스톱 모음·매거진은 건너뜀)
+  const artistSlug = await linkSongArtist(env, newWrId, { boTable: bo_table, contentType: content_type, wrArtist: wr_artist, country, youtubeId: yt.id });
+  await addPointsOnce(env, auth.user.mb_id, POINT_POST_WRITE, `콘텐츠 등록: ${wr_subject.slice(0, 40)}`, 'post', String(newWrId));
+  return json({ wr_id: newWrId, wr_status, ok: true, artist_slug: artistSlug }, 201);
 }
 
 async function handleUpdatePost(request, env, wrId) {
@@ -2766,6 +2984,13 @@ async function handleUpdatePost(request, env, wrId) {
       wrId
     )
     .run();
+  // v5.7: artist_slug 가 비어 있는 곡을 수정 저장하면 그 시점에 아티스트를 찾거나 생성해 연결
+  try {
+    const cur = await env.DB.prepare('SELECT artist_slug, bo_table, content_type, wr_artist, country, wr_youtube_id FROM posts WHERE wr_id = ?').bind(wrId).first();
+    if (cur && !cur.artist_slug && cur.bo_table === 'music' && cur.content_type === 'song') {
+      await linkSongArtist(env, wrId, { boTable: cur.bo_table, contentType: cur.content_type, wrArtist: cur.wr_artist, country: cur.country, youtubeId: cur.wr_youtube_id });
+    }
+  } catch (e) { console.error('update linkSongArtist:', e); }
   return json({ ok: true, wr_id: wrId });
 }
 
@@ -3088,7 +3313,7 @@ async function handleAdminImport(request, env) {
     const yt = extractYouTubeId(r.wr_youtube_id || r.wr_youtube_url || r.youtube || '');
     if (!yt.valid) { skipped++; continue; }
     const year = r.release_year ? Number(r.release_year) : null;
-    await env.DB
+    const ins = await env.DB
       .prepare(
         `INSERT INTO posts (bo_table, ca_name, wr_subject, wr_artist, country, release_year, era_decade, tags, wr_youtube_id, wr_youtube_url, wr_content, story_text, listening_points, mb_id, is_mv)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -3111,6 +3336,8 @@ async function handleAdminImport(request, env) {
         yt.id ? 1 : 0
       )
       .run();
+    // v5.7: 일괄 등록 곡도 wr_artist → artists 자동 생성·연결
+    await linkSongArtist(env, ins.meta.last_row_id, { boTable, contentType: 'song', wrArtist: String(r.wr_artist || r.artist || ''), country: String(r.country || 'KR').trim().toUpperCase().slice(0, 4), youtubeId: yt.id });
     inserted++;
   }
   return json({ ok: true, inserted, skipped });
@@ -3594,8 +3821,17 @@ async function handleAgentIngest(request, env) {
       )
       .run();
 
+    // v5.7: 입고된 음악 곡이면 wr_artist → artists 자동 생성·연결 (논스톱 모음·매거진은 건너뜀)
+    const ingestArtistSlug = await linkSongArtist(env, ins.meta.last_row_id, {
+      boTable: String(item.bo_table || 'music'),
+      contentType,
+      wrArtist: String(item.wr_artist || item.artist || '').trim(),
+      country: String(item.country || 'KR').trim().toUpperCase().slice(0, 4),
+      youtubeId: yt.id,
+    });
+
     report.inserted++;
-    report.results.push({ wr_id: ins.meta.last_row_id, subject, wr_status: 'pending', yt_status: ytStatus, warnings: itemWarnings });
+    report.results.push({ wr_id: ins.meta.last_row_id, subject, wr_status: 'pending', yt_status: ytStatus, artist_slug: ingestArtistSlug, warnings: itemWarnings });
     if (itemWarnings.length) report.warnings.push({ subject, warnings: itemWarnings });
   }
 
@@ -5827,4 +6063,4 @@ async function handleAdminUpdatePromote(request, env, prId) {
 }
 
 // v5.4: 리퍼러·봇 분류 단위 테스트용 named export (Worker 기본 핸들러는 default export)
-export { classifyReferrer, isBotUserAgent };
+export { classifyReferrer, isBotUserAgent, artistKey, parseArtistName, artistSlugify, romanizeHangul, artistInitialKo, artistInitialEn };
