@@ -150,3 +150,10 @@ music-portal-cf/
 - **DB (무손실·멱등)** — `page_views`에 `pv_referrer_host`·`pv_referrer_type`·`pv_is_bot` 컬럼 추가(기존 일별 행 보존), 개별 페이지뷰 분석용 `page_view_events` 테이블 신규. `ensureSchema()` 버전 54, `migrate_v54.sql` 첨부. 기존 데이터는 삭제하지 않습니다.
 - **관리자 좌측 메뉴 5그룹** — 기존 14개 탭의 키·URL·권한·기능을 그대로 유지하며 `기본 현황`(대시보드·방문자·통계) / `회원·콘텐츠`(회원 관리·게시판·메뉴 관리·음악 콘텐츠 관리·배너·팝업·공지) / `쇼핑몰·마켓`(장비샵 관리·중고 매물 관리·주문·입금 확인·홍보 신청 관리) / `연동·설정`(환경설정·외부 키·광고 설정) / `도구·보안`(도구·자동화·보안·금칙어·백업)으로 묶어 섹션 라벨·구분선을 표시합니다. 모바일 390px에서도 가로 넘침 없이 그룹별로 표시됩니다.
 - **API** — `GET /api/admin/analytics`는 기본 봇 제외(`exclude_bots=1`). 전체 포함은 `?exclude_bots=0` 또는 `?include_bots=1`. 응답에 `bot_filter`·`traffic{total, items[6], top_referrers, top_landing}`이 추가되며 기존 `daily`·`totals_14d`·`today_stats` 키는 그대로 유지됩니다. `POST /api/pageview`는 `{ path, referrer? }`를 받고, 유입 경로·봇 구분은 2026-12-29 v5.4 배포 이후 접속부터 정확히 쌓입니다(검색 노출·클릭 수는 구글 서치콘솔에서 별도 확인).
+
+## v5.4.1 VideoObject `uploadDate` ISO-8601(시간대 포함) 수정
+
+- 구글 서치콘솔 알림(2026-12-29 16:03 KST) — `omp.kr` 동영상 구조화된 데이터: `'uploadDate'`의 datetime 값이 잘못됨 / datetime 속성(`'uploadDate'`)에 시간대가 누락됨.
+- 원인: `/song/:id` JSON-LD의 `VideoObject.uploadDate`(그리고 `MusicRecording.datePublished`)가 `created_at.slice(0, 10)` 즉 날짜만(`2026-12-29`) 들어가 있었음.
+- 수정: `toIsoDateTime(value, fallbackYear)` 헬퍼 추가 — D1 `posts.created_at`(UTC `datetime('now')`, `YYYY-MM-DD HH:MM:SS`)을 시간대가 있는 ISO-8601(`2026-12-29T06:22:16.000Z`)로 변환. `YYYY-MM-DD`만 있으면 `T00:00:00.000Z`, 이미 시간대가 있으면 정규화만. 파싱 불가·빈 값·미래(+1일 초과) 값은 `release_year` → `YYYY-01-01T00:00:00.000Z`, 그것도 없으면 개장일 `2026-12-26T00:00:00.000Z`로 대체.
+- DB·라우트 변경 없음(읽기 전용 변환), 기존 데이터 무손상.
