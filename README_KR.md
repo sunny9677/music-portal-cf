@@ -210,3 +210,20 @@ music-portal-cf/
   - **SEO** — `/korea` 전용 `title`·`description`·`canonical`·OG/Twitter + `CollectionPage` JSON-LD(빵부스러기 + 한국 대표곡 `ItemList` 10곡), `sitemap.xml` staticPaths 및 사람용 `/sitemap` 에 등록, `wrangler.toml` `run_worker_first` 에 `/korea` 추가.
 - **상단 내비게이션** — `한국관`(`/korea`) 메뉴를 차트관과 매거진 사이(order 6)에 추가, 매거진 7 · 발견 8 · 장비샵(숨김) 9 로 조정. `DEFAULT_NAV_MENU`(worker) · `DEFAULT_NAV_MENU_CLIENT`(app.js) · 라이브 D1 `site_settings.nav_menu` 1행을 함께 갱신(다른 설정·데이터 무변경). 모바일 390px·360px에서 8개 메뉴 1줄 유지(가로 넘침 0).
 - **기타** — `APP_VERSION 5.8`, `ensureSchema()` 57 그대로(스키마 변경 없음). 변경 파일: `src/index.js` · `public/app.js` · `public/styles.css` · `wrangler.toml`.
+
+## v5.9 하위 페이지 전수 에지 캐시 (caches.default · 5~10분 · 스키마 변경 없음 · D1 쓰기 0행)
+
+기존 v5.1 에지 캐시는 홈·일부 목록 API(`/api/home` 등 8개, 30초)에만 걸려 있었고 HTML 페이지와 나머지 하위 API(`/api/charts`·`/api/posts`·`/api/posts/:id`·`/api/artists/:slug` 등)는 매 요청 D1 을 읽었습니다. v5.9 는 **비로그인 GET 공개 요청 전부**를 Cloudflare Cache API(`caches.default`)에 저장하고, 캐시 HIT 이면 D1 을 전혀 읽지 않습니다.
+
+- **HTML 페이지 (스켈레톤 + 경로별 SEO 메타·JSON-LD 포함해 캐시)**
+  - 목록·홈 **5분(`s-maxage=300`)**: `/` · `/charts` · `/artists` · `/korea` · `/genres` · `/eras` · `/collections` · `/discover` · `/search` · `/board/*` · `/market` · `/audio-market` · `/shop` · `/promote` · `/sitemap` · `/about` · `/privacy` · `/terms` · `/contact`
+  - 상세 **10분(`s-maxage=600`)**: `/song/:id`(곡 상세) · `/artist/:slug`(아티스트·음악사전)
+  - HTML `Cache-Control: public, s-maxage=<300|600>, max-age=60`
+- **공개 GET API**
+  - 목록 5분: `/api/home` · `/api/genres` · `/api/eras` · `/api/collections` · `/api/artists` · `/api/korea` · `/api/shop` · `/api/boards` · `/api/charts` · `/api/discovery` · `/api/settings` · `/api/search/suggest` · `/api/search/popular` · `/api/posts` · `/api/banners` · `/api/radio/queue` · `/api/market/items` · `/api/audio/items` · `/api/promote/slots` · `/api/members/:id/posts`
+  - 상세 10분: `/api/posts/:id` · `/api/artists/:slug` · `/api/market/items/:id` · `/api/audio/items/:id`
+  - API `Cache-Control: public, s-maxage=<300|600>, stale-while-revalidate=60` (브라우저 캐시 없음 — 관리자 수정 직후 갱신 지연 최소화)
+- **`/sitemap.xml` 10분 캐시** (`/robots.txt` 는 정적이라 캐시 안 함)
+- **절대 캐시하지 않음** — `/admin` · `/login` · `/register` · `/reset-password` · `/messages` · `/member/*` · `/write` · `/account` · `/my-music` · `/cart` · `/my-purchases` HTML, `/api/auth/*` · `/api/admin/*` · `/api/me*` · `/api/my*` · `/api/cart*` · `/api/orders*` · `/api/messages*` · `/api/chats*` · `/api/playlists*` · `/api/members/search` · `/api/market|audio/items/:id/image` 등 회원별·인증 API, `POST`/`PUT`/`PATCH`/`DELETE`, **로그인 세션 쿠키(`mp_session`) 보유 요청**, 그리고 **200 이 아닌 모든 응답(404·500·503)**. 응답 헤더 `X-OMP-Cache: HIT|MISS` 로 캐시 상태를 확인할 수 있습니다.
+- **D1 한도 초과 안내** — D1 무료 일일 한도 에러(`free tier daily row read/write limit` 등)일 때 500 대신 **503** 안내(HTML 은 “잠시 이용할 수 없습니다 … 매일 오전 9시(한국 시간)에 자동으로 초기화됩니다”, API 는 `{ code: 'D1_DAILY_LIMIT' }` JSON)를 `Cache-Control: no-store` 로 반환하며 절대 캐시하지 않습니다.
+- `APP_VERSION 5.9`, 스키마 변경 없음(`ensureSchema 57` 그대로), D1 쓰기 0행. 변경 파일: `src/index.js` · `README_KR.md`.
