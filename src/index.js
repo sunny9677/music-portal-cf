@@ -15,7 +15,7 @@
  *   · D1 스키마는 ensureSchema() 가 요청 시 1회 멱등(idempotent) 적용 — 기존 데이터 무손실
  */
 
-const APP_VERSION = '5.7';
+const APP_VERSION = '5.8';
 const SESSION_COOKIE = 'mp_session';
 const SESSION_DAYS = 7;
 const PBKDF2_ITERATIONS = 100000;
@@ -71,9 +71,11 @@ const DEFAULT_NAV_MENU = [
   { id: 'eras', label: '시대관', href: '/eras', visible: true, order: 3 },
   { id: 'collections', label: '컬렉션', href: '/collections', visible: true, order: 4 },
   { id: 'charts', label: '차트관', href: '/charts', visible: true, order: 5 },
-  { id: 'magazine', label: '매거진', href: '/board/news', visible: true, order: 6 },
-  { id: 'discover', label: '발견', href: '/discover', visible: true, order: 7 },
-  { id: 'shop', label: '장비샵', href: '/shop', visible: false, order: 8 },
+  // v5.8: 한국관(/korea) — 아티스트·장르·연대와 나란히 두는 한국 음악 전용 관
+  { id: 'korea', label: '한국관', href: '/korea', visible: true, order: 6 },
+  { id: 'magazine', label: '매거진', href: '/board/news', visible: true, order: 7 },
+  { id: 'discover', label: '발견', href: '/discover', visible: true, order: 8 },
+  { id: 'shop', label: '장비샵', href: '/shop', visible: false, order: 9 },
 ];
 
 // v4.9: 회원 아이콘 16종 (외부 이미지 의존 0 — 이모지 기반 크리스프 아이콘)
@@ -112,7 +114,7 @@ const SECURITY_HEADERS = {
 };
 
 // v5.1: 익명 GET 공개 API 만 에지 캐시 (로그인/회원별·관리자·인증 응답은 절대 캐시 금지)
-const CACHEABLE_API = new Set(['/api/home', '/api/genres', '/api/eras', '/api/collections', '/api/artists', '/api/shop', '/api/boards']);
+const CACHEABLE_API = new Set(['/api/home', '/api/genres', '/api/eras', '/api/collections', '/api/artists', '/api/korea', '/api/shop', '/api/boards']);
 const EDGE_CACHE_CONTROL = 'public, s-maxage=30, stale-while-revalidate=120';
 
 function isAnonymousApiRequest(request) {
@@ -749,6 +751,8 @@ async function handleApi(request, env, url, pathname, method, ctx) {
   if (pathname === '/api/artists' && method === 'GET') return handleListArtists(url, env);
   const artistMatch = pathname.match(/^\/api\/artists\/([a-zA-Z0-9_-]{1,80})$/);
   if (artistMatch && method === 'GET') return handleGetArtist(env, artistMatch[1]);
+  // v5.8: 한국관 — 한국 곡·아티스트 자동 큐레이션 (읽기 전용 쿼리, D1 쓰기 0행)
+  if (pathname === '/api/korea' && method === 'GET') return handleKorea(url, env);
 
   // --- Posts / Songs ---
   if (pathname === '/api/posts' && method === 'GET') return handleListPosts(request, env, url);
@@ -939,7 +943,7 @@ function handleRobotsTxt(url) {
 
 async function handleSitemapXml(url, env) {
   const origin = url.origin;
-  const staticPaths = ['/', '/charts', '/artists', '/genres', '/eras', '/collections', '/discover', '/search', '/shop', '/market', '/audio-market', '/promote', '/sitemap', '/board/news', '/board/new-releases', '/board/history', '/board/guide', '/board/community', '/about', '/privacy', '/terms', '/contact'];
+  const staticPaths = ['/', '/charts', '/artists', '/korea', '/genres', '/eras', '/collections', '/discover', '/search', '/shop', '/market', '/audio-market', '/promote', '/sitemap', '/board/news', '/board/new-releases', '/board/history', '/board/guide', '/board/community', '/about', '/privacy', '/terms', '/contact'];
 
   const [{ results: posts }, { results: artists }] = await Promise.all([
     env.DB.prepare("SELECT wr_id, bo_table, created_at FROM posts WHERE status = 'active' AND wr_status = 'published' ORDER BY wr_id DESC LIMIT 500").all(),
@@ -1108,7 +1112,52 @@ async function handleHtmlWithSeo(request, env, url, pathname) {
     title = q ? `"${q.slice(0, 40)}" 검색 결과 | OMP` : '통합 검색 | OMP';
   } else if (pathname === '/artists') {
     title = '아티스트관 — 글로벌 아티스트 디렉토리 | OMP';
-    desc = 'ㄱ~ㅎ · A~Z 색인과 검색으로 전 세계 아티스트를 찾고 대표곡과 소개를 한눈에 봅니다.';
+    desc = '한국(KR)·해외 필터와 ㄱ~ㅎ · A~Z 초성, 실시간 이름 검색, 곡수순·이름순 정렬로 전 세계 아티스트 417명을 찾고 대표곡과 음악사전을 한눈에 봅니다.';
+  } else if (pathname === '/korea') {
+    // v5.8: 한국관 — D1 기존 데이터만 읽어 SEO 메타 · 한국 곡 ItemList JSON-LD 생성
+    title = '한국관 — K-Pop · 가요 · 발라드 · 트로트 · 인디 · OST | OMP';
+    desc = 'K-Pop부터 1970-80년대 가요, 90년대 발라드, 트로트, 인디·록, OST·연주까지 — OMP가 한국 곡과 한국 아티스트를 연대별·장르별로 자동 큐레이션합니다.';
+    try {
+      const [cntRow, topRes] = await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) AS cnt FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND (content_type='song' OR content_type IS NULL) AND country='KR'").first(),
+        env.DB.prepare("SELECT wr_id, wr_subject, wr_artist, ca_name, release_year FROM posts WHERE bo_table='music' AND status='active' AND wr_status='published' AND (content_type='song' OR content_type IS NULL) AND country='KR' ORDER BY (wr_hit + like_count * 2 + play_count) DESC, wr_id DESC LIMIT 10").all(),
+      ]);
+      const topItems = topRes.results || [];
+      jsonLd = {
+        '@context': 'https://schema.org',
+        '@type': 'CollectionPage',
+        name: title,
+        description: desc,
+        url: canonical,
+        inLanguage: 'ko-KR',
+        isPartOf: { '@type': 'WebSite', name: 'OMP - Open Music Platform', url: origin },
+        about: { '@type': 'Country', name: '대한민국', alternateName: 'South Korea' },
+        breadcrumb: {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: '홈', item: origin },
+            { '@type': 'ListItem', position: 2, name: '한국관', item: canonical },
+          ],
+        },
+        mainEntity: {
+          '@type': 'ItemList',
+          name: '한국 대표곡',
+          numberOfItems: Number(cntRow?.cnt || 0),
+          itemListElement: topItems.map((r, i) => ({
+            '@type': 'ListItem',
+            position: i + 1,
+            url: `${origin}/song/${r.wr_id}`,
+            item: {
+              '@type': 'MusicRecording',
+              name: r.wr_subject,
+              byArtist: r.wr_artist ? { '@type': 'MusicGroup', name: r.wr_artist } : undefined,
+              genre: r.ca_name,
+              ...(r.release_year ? { datePublished: String(r.release_year) } : {}),
+            },
+          })),
+        },
+      };
+    } catch (e) {}
   } else if (pathname === '/discover') {
     title = '발견 — 추천 · 인기 · 태그 · 논스톱 모음 | OMP';
     desc = '에디터 추천, 인기 급상승, 태그, 1시간 논스톱 모음, 최근 들은 곡까지 새로운 음악을 만나는 곳입니다.';
@@ -2188,12 +2237,122 @@ async function handleListArtists(url, env) {
   const q = (url.searchParams.get('q') || '').trim();
   const conds = [];
   const params = [];
-  if (initKo) { conds.push('initial_ko = ?'); params.push(initKo); }
-  if (initEn) { conds.push('initial_en = ?'); params.push(initEn); }
-  if (q) { conds.push('(name_ko LIKE ? OR name_en LIKE ? OR name_local LIKE ?)'); const l = `%${q}%`; params.push(l, l, l); }
+  if (initKo) { conds.push('a.initial_ko = ?'); params.push(initKo); }
+  if (initEn) { conds.push('a.initial_en = ?'); params.push(initEn); }
+  if (q) { conds.push('(a.name_ko LIKE ? OR a.name_en LIKE ? OR a.name_local LIKE ?)'); const l = `%${q}%`; params.push(l, l, l); }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
-  const { results } = await env.DB.prepare(`SELECT * FROM artists ${where} ORDER BY popularity DESC`).bind(...params).all();
-  return json({ artists: results || [] });
+  // v5.8: /artists 개편 — 곡수 정렬(song_count) · 음악사전 배지(has_encyclopedia) 를 함께 내려준다 (읽기 전용)
+  const { results } = await env.DB.prepare(
+    `SELECT a.*, COALESCE(sc.cnt, 0) AS song_count,
+            CASE WHEN e.artist_slug IS NOT NULL THEN 1 ELSE 0 END AS has_encyclopedia
+     FROM artists a
+     LEFT JOIN (SELECT artist_slug, COUNT(*) AS cnt FROM posts
+                WHERE bo_table='music' AND status='active' AND wr_status='published'
+                  AND (content_type='song' OR content_type IS NULL)
+                  AND artist_slug IS NOT NULL AND artist_slug != ''
+                GROUP BY artist_slug) sc ON sc.artist_slug = a.artist_slug
+     LEFT JOIN artist_encyclopedia e ON e.artist_slug = a.artist_slug
+     ${where} ORDER BY a.popularity DESC, a.name_ko ASC`
+  ).bind(...params).all();
+  return json({
+    artists: (results || []).map((r) => ({ ...r, song_count: Number(r.song_count || 0), has_encyclopedia: Number(r.has_encyclopedia) ? 1 : 0 })),
+  });
+}
+
+// =====================================================================
+// v5.8: 한국관(/korea) — D1 기존 데이터만 읽어 자동 큐레이션 (D1 쓰기 0행)
+//   · 한국 곡 = posts.country='KR' 단곡 / 한국 아티스트 = artists.country='KR'
+//   · 연대 버킷: 전체 / 1970-80s / 1990s / 2000s / 2010s+ (era_decade 기준 · 미표기는 전체에만)
+//   · 장르 탭: ca_name · tags 규칙으로 자동 분류(겹침 허용) — K-Pop / 가요(70~90년대) / 발라드 / 트로트 / 인디·록 / OST·연주 / 힙합
+// =====================================================================
+const KOREA_ERAS = [
+  { key: 'all', label: '전체' },
+  { key: '1970-80s', label: '1970-80s', decades: ['1970s', '1980s'] },
+  { key: '1990s', label: '1990s', decades: ['1990s'] },
+  { key: '2000s', label: '2000s', decades: ['2000s'] },
+  { key: '2010s+', label: '2010s+', decades: ['2010s', '2020s'] },
+];
+const KOREA_GENRES = [
+  { key: 'all', label: '전체' },
+  { key: 'kpop', label: 'K-Pop' },
+  { key: 'gayo', label: '가요' },
+  { key: 'ballad', label: '발라드' },
+  { key: 'trot', label: '트로트' },
+  { key: 'indie', label: '인디·록' },
+  { key: 'ost', label: 'OST·연주' },
+  { key: 'hiphop', label: '힙합' },
+];
+const KOREA_TROT_ARTISTS = new Set(['kim-yeonja', 'na-hoon-a', 'lim-youngwoong']);
+function koreaTags(row) {
+  return String(row?.tags || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+}
+function koreaEraKey(row) {
+  const d = String(row?.era_decade || '').trim();
+  if (!d) return '';
+  const hit = KOREA_ERAS.find((e) => e.decades && e.decades.includes(d));
+  return hit ? hit.key : '';
+}
+function koreaGenreKeys(row) {
+  const ca = String(row?.ca_name || '').trim();
+  const tags = koreaTags(row);
+  const has = (...names) => names.some((n) => tags.includes(n.toLowerCase()));
+  const era = koreaEraKey(row);
+  const isTrot = has('트로트', '성인가요') || KOREA_TROT_ARTISTS.has(String(row?.artist_slug || ''));
+  const isOst = ca === 'Soundtrack / Instrumental' || ca.startsWith('Soundtrack') || has('ost', '영화음악', '사운드트랙');
+  const isRock = ca === 'Rock' || has('k-indie', '인디', '록', '록발라드', 'k-rock', 'korean rock');
+  const keys = [];
+  if (ca === 'K-Pop') keys.push('kpop');
+  if ((era === '1970-80s' || era === '1990s') && (ca === 'K-Pop' || ca === 'Pop' || ca === 'World') && !isTrot && !isRock && !isOst) keys.push('gayo');
+  if (has('발라드', 'korean ballad', 'ballad')) keys.push('ballad');
+  if (isTrot) keys.push('trot');
+  if (isRock) keys.push('indie');
+  if (isOst) keys.push('ost');
+  if (ca === 'Hip-Hop' || has('힙합', 'hip-hop', 'hiphop')) keys.push('hiphop');
+  // 어느 장르 규칙에도 걸리지 않는 한국 곡은 기본 '가요' 로 분류 (모든 곡이 최소 1개 장르 탭에 속함)
+  if (!keys.length) keys.push('gayo');
+  return keys;
+}
+const KOREA_SONG_COLS = `p.wr_id, p.bo_table, p.ca_name, p.wr_subject, p.wr_artist, p.artist_slug, p.country, p.release_year, p.era_decade, p.tags, p.wr_youtube_id, p.content_type, p.wr_hit, p.like_count, p.play_count, p.is_mv, p.created_at`;
+const KOREA_SONG_WHERE = `p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND (p.content_type='song' OR p.content_type IS NULL) AND p.country='KR'`;
+const KOREA_ARTIST_SQL = `SELECT a.artist_slug, a.name_ko, a.name_en, a.name_local, a.country, a.image_url, a.bio, a.popularity, a.initial_ko, a.initial_en,
+  (SELECT COUNT(*) FROM posts p WHERE p.artist_slug = a.artist_slug AND p.bo_table='music' AND p.status='active' AND p.wr_status='published' AND (p.content_type='song' OR p.content_type IS NULL)) AS song_count,
+  CASE WHEN EXISTS(SELECT 1 FROM artist_encyclopedia e WHERE e.artist_slug = a.artist_slug) THEN 1 ELSE 0 END AS has_encyclopedia
+  FROM artists a WHERE a.country='KR' ORDER BY a.popularity DESC, song_count DESC, a.name_ko ASC`;
+
+async function handleKorea(url, env) {
+  const eraReq = (url.searchParams.get('era') || 'all').trim();
+  const genreReq = (url.searchParams.get('genre') || 'all').trim();
+  const era = KOREA_ERAS.some((e) => e.key === eraReq) ? eraReq : 'all';
+  const genre = KOREA_GENRES.some((g) => g.key === genreReq) ? genreReq : 'all';
+  const [{ results: songRows }, { results: artistRows }] = await Promise.all([
+    env.DB.prepare(`SELECT ${KOREA_SONG_COLS} FROM posts p WHERE ${KOREA_SONG_WHERE}`).all(),
+    env.DB.prepare(KOREA_ARTIST_SQL).all(),
+  ]);
+  const all = (songRows || []).map((r) => {
+    const kGenres = koreaGenreKeys(r);
+    return { ...r, k_era: koreaEraKey(r), k_genres: kGenres, k_genre: kGenres[0] };
+  });
+  const eraCounts = KOREA_ERAS.map((e) => ({ key: e.key, label: e.label, cnt: e.key === 'all' ? all.length : all.filter((s) => s.k_era === e.key).length }));
+  const genreCounts = KOREA_GENRES.map((g) => ({ key: g.key, label: g.label, cnt: g.key === 'all' ? all.length : all.filter((s) => s.k_genres.includes(g.key)).length }));
+  const score = (s) => Number(s.wr_hit || 0) + Number(s.like_count || 0) * 2 + Number(s.play_count || 0);
+  const items = all
+    .filter((s) => (era === 'all' || s.k_era === era) && (genre === 'all' || s.k_genres.includes(genre)))
+    .sort((a, b) => score(b) - score(a) || Number(b.wr_id) - Number(a.wr_id));
+  const artists = (artistRows || []).map((a) => ({ ...a, song_count: Number(a.song_count || 0), has_encyclopedia: Number(a.has_encyclopedia) ? 1 : 0 }));
+  return json({
+    era, genre,
+    eras: eraCounts,
+    genres: genreCounts,
+    total: items.length,
+    items,
+    artists: artists.slice(0, 12),
+    stats: {
+      songs: all.length,
+      artists: artists.length,
+      encyclopedia_artists: artists.filter((a) => a.has_encyclopedia).length,
+      unknown_era: all.filter((s) => !s.k_era).length,
+    },
+  });
 }
 
 // =====================================================================
