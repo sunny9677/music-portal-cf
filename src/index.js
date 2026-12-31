@@ -15,7 +15,7 @@
  *   · D1 스키마는 ensureSchema() 가 요청 시 1회 멱등(idempotent) 적용 — 기존 데이터 무손실
  */
 
-const APP_VERSION = '5.8';
+const APP_VERSION = '5.9';
 const SESSION_COOKIE = 'mp_session';
 const SESSION_DAYS = 7;
 const PBKDF2_ITERATIONS = 100000;
@@ -113,13 +113,65 @@ const SECURITY_HEADERS = {
     "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://t1.kakaocdn.net; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.ytimg.com https://img.youtube.com https://t1.kakaocdn.net data:; media-src 'self' https: data:; frame-src https://www.youtube.com https://www.youtube-nocookie.com https://challenges.cloudflare.com https://*.kakao.com; connect-src 'self' https://challenges.cloudflare.com https://*.kakao.com; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
 };
 
-// v5.1: 익명 GET 공개 API 만 에지 캐시 (로그인/회원별·관리자·인증 응답은 절대 캐시 금지)
-const CACHEABLE_API = new Set(['/api/home', '/api/genres', '/api/eras', '/api/collections', '/api/artists', '/api/korea', '/api/shop', '/api/boards']);
-const EDGE_CACHE_CONTROL = 'public, s-maxage=30, stale-while-revalidate=120';
+// v5.9: 비로그인 GET 공개 페이지·API 에지 캐시 (caches.default)
+//   - 홈·목록 페이지/API 5분(300초), 곡 상세·아티스트(음악사전)·상세 API 10분(600초)
+//   - /admin, /login, /register, /reset-password, /messages, /member/*, /write, /account, /my-music, /cart, /my-purchases
+//     와 /api/auth/* /api/admin/* /api/me* /api/my* /api/cart* /api/orders* /api/messages* /api/chats* /api/playlists*,
+//     POST 등 비GET 요청, 로그인 세션 쿠키(mp_session) 보유 요청, 그리고 200 이 아닌 응답(404·500·503)은 절대 캐시하지 않는다.
+const EDGE_TTL_LIST = 300;
+const EDGE_TTL_DETAIL = 600;
+const EDGE_HTML_PRIVATE = [/^\/admin(\/|$)/, /^\/login$/, /^\/register$/, /^\/reset-password$/, /^\/messages$/, /^\/member(\/|$)/, /^\/write$/, /^\/account$/, /^\/my-music$/, /^\/cart$/, /^\/my-purchases$/];
+const EDGE_PUBLIC_API_LIST = new Set([
+  '/api/home', '/api/genres', '/api/eras', '/api/collections', '/api/artists', '/api/korea', '/api/shop', '/api/boards',
+  '/api/charts', '/api/discovery', '/api/settings', '/api/search/suggest', '/api/search/popular', '/api/posts',
+  '/api/banners', '/api/radio/queue', '/api/market/items', '/api/audio/items', '/api/promote/slots',
+]);
+const EDGE_PUBLIC_API_DETAIL = [
+  /^\/api\/posts\/\d+$/,
+  /^\/api\/artists\/[a-zA-Z0-9_-]{1,80}$/,
+  /^\/api\/market\/items\/\d+$/,
+  /^\/api\/audio\/items\/\d+$/,
+];
+const EDGE_PUBLIC_API_LIST_PATTERNS = [/^\/api\/members\/[a-zA-Z0-9_-]{3,20}\/posts$/];
 
 function isAnonymousApiRequest(request) {
   const c = request.headers.get('Cookie') || '';
   return !/(?:^|;\s*)mp_session=/.test(c);
+}
+
+// 경로별 에지 캐시 TTL(초). 0 이면 캐시하지 않는다.
+function edgeCacheTtl(pathname) {
+  if (pathname === '/robots.txt') return 0; // 정적 텍스트, D1 미사용
+  if (pathname === '/sitemap.xml') return EDGE_TTL_DETAIL;
+  if (pathname.startsWith('/api/')) {
+    if (EDGE_PUBLIC_API_LIST.has(pathname)) return EDGE_TTL_LIST;
+    if (EDGE_PUBLIC_API_DETAIL.some((re) => re.test(pathname))) return EDGE_TTL_DETAIL;
+    if (EDGE_PUBLIC_API_LIST_PATTERNS.some((re) => re.test(pathname))) return EDGE_TTL_LIST;
+    return 0;
+  }
+  if (/\.[a-zA-Z0-9]{2,6}$/.test(pathname)) return 0; // 정적 자산(확장자 있음)은 ASSETS가 직접 서빙
+  if (EDGE_HTML_PRIVATE.some((re) => re.test(pathname))) return 0;
+  if (/^\/song\/\d+$/.test(pathname)) return EDGE_TTL_DETAIL; // 곡 상세(SEO 메타 + JSON-LD)
+  if (/^\/artist\/[^/]+$/.test(pathname)) return EDGE_TTL_DETAIL; // 아티스트·음악사전
+  return EDGE_TTL_LIST; // 홈·차트·장르·시대·컬렉션·발견·검색·매거진·마켓 등 공개 목록
+}
+
+// D1 무료 일일 읽기/쓰기 한도 초과 에러 판별 (D1_ERROR: ... free tier daily row read limit ... / code 7500)
+function isD1LimitError(err) {
+  const msg = [err && err.message, err && err.cause && err.cause.message].filter(Boolean).join(' ');
+  return /free tier daily row|daily row (?:read|write) limit|exceeded D1'?s/i.test(msg)
+    || (/D1_ERROR/i.test(msg) && /(?:exceeded|daily|limit|rows_read|rows_written|7500)/i.test(msg));
+}
+
+// v5.9: D1 한도 초과로 데이터를 못 읽을 때 — 500 대신 안내 응답(503, 절대 캐시되지 않음)
+function d1LimitResponse(pathname) {
+  const message = '지금 일시적으로 정보를 불러올 수 없습니다. 데이터베이스 일일 한도에 도달했으며 매일 오전 9시(한국 시간)에 자동으로 초기화됩니다.';
+  const headers = { 'Cache-Control': 'no-store', 'Retry-After': '3600' };
+  if (pathname.startsWith('/api/')) {
+    return json({ error: message, code: 'D1_DAILY_LIMIT' }, 503, headers);
+  }
+  const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><title>잠시 이용할 수 없습니다 | OMP</title></head><body style="font-family:system-ui,sans-serif;background:#23154E;color:#fff;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px"><div style="max-width:480px;text-align:center"><h1 style="color:#F5C518">잠시 이용할 수 없습니다</h1><p>${message}</p><p><a href="/" style="color:#F5C518">홈으로</a></p></div></body></html>`;
+  return new Response(html, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', ...headers, ...SECURITY_HEADERS } });
 }
 
 export default {
@@ -134,69 +186,77 @@ export default {
       return Response.redirect(url.toString(), 301);
     }
 
-    try {
-      // SEO static/dynamic endpoints
-      if (pathname === '/robots.txt' && method === 'GET') {
-        return handleRobotsTxt(url);
-      }
-      if (pathname === '/sitemap.xml' && method === 'GET') {
-        return handleSitemapXml(url, env);
-      }
-
-      // API routes
-      if (pathname.startsWith('/api/')) {
-        // v4.9: D1 스키마 멱등 마이그레이션 — v5.1: schema_version 경량 체크 1회로 단축
-        try { await ensureSchema(env); } catch (e) { console.error('ensureSchema failed:', e); }
-
-        // v5.1: 익명 GET 공개 API 에지 캐시 (Cache API + Cache-Control: public, s-maxage=30, stale-while-revalidate=120)
-        if (method === 'GET' && CACHEABLE_API.has(pathname) && isAnonymousApiRequest(request)) {
-          try {
-            if (typeof caches !== 'undefined' && caches.default) {
-              const cacheKey = new Request(url.toString(), { method: 'GET' });
-              const hit = await caches.default.match(cacheKey);
-              if (hit) {
-                const hitRes = new Response(hit.body, hit);
-                hitRes.headers.set('X-OMP-Cache', 'HIT');
-                return hitRes;
-              }
-              const res = await handleApi(request, env, url, pathname, method, ctx);
-              if (res.status === 200) {
-                const out = new Response(res.body, res);
-                out.headers.set('Cache-Control', EDGE_CACHE_CONTROL);
-                out.headers.set('X-OMP-Cache', 'MISS');
-                if (ctx && typeof ctx.waitUntil === 'function') {
-                  ctx.waitUntil(caches.default.put(cacheKey, out.clone()).catch(() => {}));
-                }
-                return out;
-              }
-              return res;
-            }
-          } catch (e) { console.error('edge cache:', e); }
-          const res = await handleApi(request, env, url, pathname, method, ctx);
-          if (res.status === 200) {
-            const out = new Response(res.body, res);
-            out.headers.set('Cache-Control', EDGE_CACHE_CONTROL);
-            return out;
-          }
-          return res;
+    // v5.9: 비로그인 GET 공개 페이지·API 에지 캐시 조회 (캐시 HIT 이면 D1 을 전혀 읽지 않는다)
+    const cacheTtl = method === 'GET' && isAnonymousApiRequest(request) ? edgeCacheTtl(pathname) : 0;
+    const edgeCache = cacheTtl > 0 && typeof caches !== 'undefined' && caches.default ? caches.default : null;
+    let cacheKey = null;
+    if (edgeCache) {
+      cacheKey = new Request(url.toString(), { method: 'GET' });
+      try {
+        const hit = await edgeCache.match(cacheKey);
+        if (hit) {
+          const hitRes = new Response(hit.body, hit);
+          hitRes.headers.set('X-OMP-Cache', 'HIT');
+          return hitRes;
         }
-        return handleApi(request, env, url, pathname, method, ctx);
-      }
+      } catch (e) { console.error('edge cache match:', e); }
+    }
 
-      // SPA HTML routes with dynamic OG / Twitter / JSON-LD injection
-      const isAssetFile = /\.[a-zA-Z0-9]{2,6}$/.test(pathname);
-      if (!isAssetFile && method === 'GET') {
-        return handleHtmlWithSeo(request, env, url, pathname);
-      }
-
-      const assetRes = await env.ASSETS.fetch(request);
-      return withSecurityHeaders(assetRes);
+    let res;
+    try {
+      res = await routeRequest(request, env, url, pathname, method, ctx);
     } catch (err) {
       console.error('Worker error:', err);
+      if (isD1LimitError(err)) return d1LimitResponse(pathname);
       return json({ error: '서버 내부 오류가 발생했습니다.' }, 500);
     }
+
+    // v5.9: 200 응답만 캐시에 저장 (404·500·503 등 오류 응답은 절대 캐시 금지)
+    if (edgeCache && res.status === 200) {
+      try {
+        const out = new Response(res.body, res);
+        out.headers.set(
+          'Cache-Control',
+          pathname.startsWith('/api/')
+            ? `public, s-maxage=${cacheTtl}, stale-while-revalidate=60`
+            : `public, s-maxage=${cacheTtl}, max-age=60`
+        );
+        out.headers.set('X-OMP-Cache', 'MISS');
+        const putPromise = edgeCache.put(cacheKey, out.clone()).catch(() => {});
+        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(putPromise);
+        else await putPromise;
+        return out;
+      } catch (e) { console.error('edge cache put:', e); }
+    }
+    return res;
   },
 };
+
+async function routeRequest(request, env, url, pathname, method, ctx) {
+  // SEO static/dynamic endpoints
+  if (pathname === '/robots.txt' && method === 'GET') {
+    return handleRobotsTxt(url);
+  }
+  if (pathname === '/sitemap.xml' && method === 'GET') {
+    return handleSitemapXml(url, env);
+  }
+
+  // API routes
+  if (pathname.startsWith('/api/')) {
+    // v4.9: D1 스키마 멱등 마이그레이션 — v5.1: schema_version 경량 체크 1회로 단축
+    try { await ensureSchema(env); } catch (e) { console.error('ensureSchema failed:', e); }
+    return handleApi(request, env, url, pathname, method, ctx);
+  }
+
+  // SPA HTML routes with dynamic OG / Twitter / JSON-LD injection
+  const isAssetFile = /\.[a-zA-Z0-9]{2,6}$/.test(pathname);
+  if (!isAssetFile && method === 'GET') {
+    return handleHtmlWithSeo(request, env, url, pathname);
+  }
+
+  const assetRes = await env.ASSETS.fetch(request);
+  return withSecurityHeaders(assetRes);
+}
 
 // =====================================================================
 // API Router
