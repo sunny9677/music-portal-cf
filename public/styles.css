@@ -1613,3 +1613,115 @@ html[data-view-mode="mobile"] .admin-nav-items .admin-nav-btn { width: auto; fle
   .hero-summary { font-size: 12.5px; -webkit-line-clamp: 2; }
   .hero-fact { font-size: 11px; padding: 2px 8px; }
 }
+
+/* =====================================================================
+   v5.8 — /artists 개편(페이지네이션·실시간 검색·국가/초성 필터·정렬·📖 음악사전 배지) + /korea 한국관
+   ===================================================================== */
+.artists-panel .panel-head { flex-wrap: wrap; }
+.artists-total { font-size: 12.5px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.artists-lead { margin: -4px 0 12px; font-size: 13px; color: var(--muted); }
+.dict-legend { display: inline-block; background: linear-gradient(135deg, #f5c518, #f59e0b); color: #23154e; border-radius: 99px; padding: 1px 7px; font-size: 11px; font-weight: 800; }
+.dict-badge {
+  position: absolute; top: 8px; left: 8px; z-index: 2;
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 800; line-height: 1.25;
+  background: linear-gradient(135deg, #f5c518, #f59e0b); color: #23154e;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); white-space: nowrap;
+}
+.artists-controls { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
+.artists-search-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.artists-search-box { position: relative; flex: 1 1 260px; min-width: 0; }
+.artists-search-icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); font-size: 13px; opacity: 0.75; pointer-events: none; }
+.artists-search-box input { width: 100%; padding: 9px 12px 9px 32px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-alt); color: var(--text); font-family: inherit; font-size: 13.5px; }
+.artists-search-box input:focus { outline: 2px solid var(--purple-bright); outline-offset: 1px; }
+.artists-sort { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.artists-sort select { border: 1px solid var(--border); border-radius: 8px; background: var(--surface-alt); color: var(--text); padding: 8px 10px; font-size: 13px; font-family: inherit; font-weight: 700; }
+.artists-filter-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.artists-filter-row .idx-btn { padding: 6px 12px; font-size: 12.5px; border-radius: 99px; }
+.artists-initial-rows { display: flex; flex-direction: column; gap: 6px; }
+.artists-initial-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.artists-initial-label { flex: 0 0 auto; font-size: 11.5px; font-weight: 800; color: var(--muted); margin-right: 3px; min-width: 54px; }
+.artists-initial-row .idx-btn { padding: 3px 7px; font-size: 12px; min-width: 28px; }
+.artists-initial-btn.is-empty, .artists-initial-btn:disabled { opacity: 0.32; cursor: default; }
+.artists-result-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 12px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.artists-reset-btn { border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); border-radius: 99px; padding: 4px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.artist-card-thumb { position: relative; }
+.artist-card .song-card-meta { gap: 8px; }
+.artists-empty { color: var(--muted); padding: 24px 0; text-align: center; grid-column: 1 / -1; }
+.pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px; margin-top: 16px; }
+.page-btn { border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; font-weight: 700; cursor: pointer; min-width: 34px; }
+.page-btn:hover:not(:disabled) { border-color: var(--purple-bright); }
+.page-btn.active { background: var(--purple-bright); border-color: var(--purple-bright); color: #fff; cursor: default; }
+.page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.page-ellipsis { color: var(--muted); padding: 0 2px; font-weight: 700; }
+
+.korea-hero { border-radius: 14px; padding: 20px; margin-bottom: 16px; color: #fff; background: linear-gradient(135deg, #23154e 0%, #3b2a7a 55%, #7c3aed 100%); box-shadow: var(--shadow); position: relative; overflow: hidden; }
+.korea-hero::after { content: ""; position: absolute; right: -30px; top: -30px; width: 170px; height: 170px; border-radius: 50%; background: radial-gradient(circle, rgba(245, 197, 24, 0.34), transparent 68%); pointer-events: none; }
+.korea-hero-kicker { font-size: 12px; font-weight: 800; color: #f5c518; letter-spacing: 0.4px; }
+.korea-hero h1 { margin: 6px 0 8px; font-size: 26px; line-height: 1.2; }
+.korea-hero-lead { margin: 0 0 14px; font-size: 13.5px; color: #f3f0ff; opacity: 0.95; max-width: 780px; }
+.korea-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.korea-stat { display: inline-flex; align-items: baseline; gap: 4px; background: rgba(255, 255, 255, 0.13); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 99px; padding: 5px 12px; font-size: 12px; font-weight: 700; }
+.korea-stat strong { font-size: 15px; color: #f5c518; }
+.korea-stat-link { margin-left: auto; font-size: 12.5px; font-weight: 800; color: #f5c518; white-space: nowrap; }
+.korea-artists-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.korea-artist-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; padding: 10px 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-alt); min-width: 0; transition: transform 0.14s ease, border-color 0.14s ease; }
+.korea-artist-card:hover { transform: translateY(-2px); border-color: var(--purple-bright); }
+.korea-artist-avatar { position: relative; width: 76px; height: 76px; display: block; margin-bottom: 4px; }
+.korea-artist-avatar img { width: 76px; height: 76px; border-radius: 50%; object-fit: cover; border: 3px solid var(--purple-bright); display: block; }
+.dict-badge-sm { top: -4px; left: -8px; font-size: 10px; padding: 2px 5px; }
+.korea-artist-name { font-size: 13px; font-weight: 800; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.korea-artist-sub { font-size: 11px; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.korea-artist-meta { font-size: 11px; color: var(--purple); font-weight: 700; margin-top: 2px; }
+.korea-result-count { font-size: 12.5px; font-weight: 800; color: var(--purple); }
+.korea-filter-block { margin-bottom: 8px; }
+.korea-filter-label { font-size: 11.5px; font-weight: 800; color: var(--muted); margin-bottom: 5px; letter-spacing: 0.2px; }
+.korea-tabs { margin-bottom: 8px; gap: 5px; }
+.korea-tabs .tab-btn { padding: 6px 12px; font-size: 12.5px; }
+.tab-cnt { font-size: 11px; opacity: 0.72; font-weight: 700; margin-left: 2px; }
+.korea-note { margin: 2px 0 12px; font-size: 12px; }
+.korea-more-wrap { display: flex; justify-content: center; margin-top: 16px; }
+.korea-more-btn { padding: 9px 22px; font-size: 13px; }
+
+@media (max-width: 980px) {
+  .korea-artists-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .artists-total { white-space: normal; }
+  .artists-initial-label { min-width: 100%; margin-right: 0; }
+  .artists-search-box { flex: 1 1 100%; }
+  .artists-sort { width: 100%; justify-content: flex-end; }
+  .korea-hero { padding: 16px; }
+  .korea-hero h1 { font-size: 22px; }
+  .korea-stat-link { margin-left: 0; }
+  .korea-artists-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .korea-artist-card { padding: 8px 4px; }
+  .korea-artist-avatar, .korea-artist-avatar img { width: 60px; height: 60px; }
+  .korea-tabs .tab-btn { padding: 6px 10px; font-size: 12px; }
+  .page-btn { padding: 6px 8px; font-size: 12px; min-width: 32px; }
+}
+@media (max-width: 720px) {
+  /* v5.8: 8개 메뉴(한국관 추가)도 390px에서 1줄 유지 */
+  .main-nav a { padding: 5px 1px; font-size: 11.6px; letter-spacing: -0.4px; }
+}
+html[data-view-mode="mobile"] .korea-artists-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+html[data-view-mode="mobile"] .korea-artist-card { padding: 8px 4px; }
+html[data-view-mode="mobile"] .korea-artist-avatar, html[data-view-mode="mobile"] .korea-artist-avatar img { width: 60px; height: 60px; }
+html[data-view-mode="mobile"] .korea-hero { padding: 16px; }
+html[data-view-mode="mobile"] .korea-hero h1 { font-size: 22px; }
+html[data-view-mode="mobile"] .korea-stat-link { margin-left: 0; }
+html[data-view-mode="mobile"] .artists-initial-label { min-width: 100%; margin-right: 0; }
+html[data-view-mode="mobile"] .artists-search-box { flex: 1 1 100%; }
+html[data-view-mode="mobile"] .artists-sort { width: 100%; justify-content: flex-end; }
+html[data-view-mode="mobile"] .main-nav a { padding: 5px 1px; font-size: 11.6px; letter-spacing: -0.4px; }
+
+/* v5.8 모바일: 아티스트·한국관 곡 그리드 2열 (스크롤 길이 절반) */
+@media (max-width: 720px) {
+  .artists-grid, .korea-song-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .artists-grid .song-card-title, .korea-song-grid .song-card-title { font-size: 12.5px; }
+  .artists-grid .song-card-artist, .korea-song-grid .song-card-artist { font-size: 11px; }
+  .artists-grid .dict-badge { top: 5px; left: 5px; font-size: 9.5px; padding: 2px 5px; }
+  .artists-grid .song-card-body, .korea-song-grid .song-card-body { padding: 8px; }
+}
+html[data-view-mode="mobile"] .artists-grid, html[data-view-mode="mobile"] .korea-song-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+html[data-view-mode="mobile"] .artists-grid .dict-badge { top: 5px; left: 5px; font-size: 9.5px; padding: 2px 5px; }

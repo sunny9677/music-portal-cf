@@ -53,8 +53,8 @@ function readSavedRadioMode() {
 
 // Lightweight i18n dictionary stub (default Korean, UI undisturbed)
 const I18N = {
-  ko: { home: '홈', artists: '아티스트', genres: '장르관', eras: '시대관', collections: '컬렉션', charts: '차트관', magazine: '매거진', discover: '발견', shop: '장비샵' },
-  en: { home: 'Home', artists: 'Artists', genres: 'Genres', eras: 'Eras', collections: 'Collections', charts: 'Charts', magazine: 'Magazine', discover: 'Discover', shop: 'Shop' },
+  ko: { home: '홈', artists: '아티스트', genres: '장르관', eras: '시대관', collections: '컬렉션', charts: '차트관', korea: '한국관', magazine: '매거진', discover: '발견', shop: '장비샵' },
+  en: { home: 'Home', artists: 'Artists', genres: 'Genres', eras: 'Eras', collections: 'Collections', charts: 'Charts', korea: 'Korea', magazine: 'Magazine', discover: 'Discover', shop: 'Shop' },
 };
 
 const state = {
@@ -1037,12 +1037,273 @@ async function renderCharts(params) {
   root().innerHTML = `<div class="panel"><div class="panel-head"><h2>차트관</h2></div><div class="sub-tabs"><a class="tab-btn ${tab === 'top200' ? 'active' : ''}" href="/charts?tab=top200" data-link="/charts?tab=top200">TOP 200</a><a class="tab-btn ${tab === 'genre' ? 'active' : ''}" href="/charts?tab=genre&filter=${encodeURIComponent(data.genres[0]?.ca_name || '')}" data-link="/charts?tab=genre&filter=${encodeURIComponent(data.genres[0]?.ca_name || '')}">장르별</a><a class="tab-btn ${tab === 'era' ? 'active' : ''}" href="/charts?tab=era&filter=${encodeURIComponent(data.eras[0]?.era_decade || '')}" data-link="/charts?tab=era&filter=${encodeURIComponent(data.eras[0]?.era_decade || '')}">시대별</a><a class="tab-btn ${tab === 'mv' ? 'active' : ''}" href="/charts?tab=mv" data-link="/charts?tab=mv">뮤직비디오</a></div>${tab === 'genre' ? `<div class="tag-cloud">${data.genres.map((g) => `<a class="idx-btn ${activeFilter === g.ca_name ? 'active' : ''}" href="/charts?tab=genre&filter=${encodeURIComponent(g.ca_name)}" data-link="/charts?tab=genre&filter=${encodeURIComponent(g.ca_name)}">${esc(g.ca_name)} (${g.cnt})</a>`).join('')}</div>` : ''}${tab === 'era' ? `<div class="tag-cloud">${data.eras.map((e) => `<a class="idx-btn ${activeFilter === e.era_decade ? 'active' : ''}" href="/charts?tab=era&filter=${encodeURIComponent(e.era_decade)}" data-link="/charts?tab=era&filter=${encodeURIComponent(e.era_decade)}">${esc(e.era_decade)} (${e.cnt})</a>`).join('')}</div>` : ''}${tab === 'mv' ? `<p class="chart-note">공식 뮤직비디오(Official Video · MV · M/V) 제목으로 판별한 곡만 좋아요·조회·재생 순으로 모은 목록입니다. (${(data.items || []).length}곡)</p>` : ''}<div class="card-grid">${(data.items || []).map(songCardHtml).join('') || '<p>조건에 맞는 곡이 없습니다.</p>'}</div></div>`;
 }
 
-async function renderArtists(params) {
-  const ko = params.get('initial_ko') || ''; const en = params.get('initial_en') || '';
-  const data = await api(`/api/artists?initial_ko=${encodeURIComponent(ko)}&initial_en=${encodeURIComponent(en)}`);
-  root().innerHTML = `<div class="panel"><div class="panel-head"><h2>글로벌 아티스트 디렉토리</h2></div><div class="index-bar"><a class="idx-btn ${!ko && !en ? 'active' : ''}" href="/artists" data-link="/artists">전체</a>${KO_INITIALS.map((c) => `<a class="idx-btn ${ko === c ? 'active' : ''}" href="/artists?initial_ko=${encodeURIComponent(c)}" data-link="/artists?initial_ko=${encodeURIComponent(c)}">${c}</a>`).join('')}${EN_INITIALS.map((c) => `<a class="idx-btn ${en === c ? 'active' : ''}" href="/artists?initial_en=${c}" data-link="/artists?initial_en=${c}">${c}</a>`).join('')}</div><div class="card-grid">${(data.artists || []).map((a) => `<a class="song-card" href="/artist/${esc(a.artist_slug)}" data-link="/artist/${esc(a.artist_slug)}"><img src="${esc(a.image_url)}" alt="${esc(a.name_ko)}" loading="lazy" /><div class="song-card-body"><div class="song-card-title">${esc(a.name_ko)}</div><div class="song-card-artist">${esc(a.name_en)} · ${esc(a.country)}</div></div></a>`).join('')}</div></div>`;
+// =====================================================================
+// v5.8: /artists 개편 — 24명 페이지네이션 · 실시간 이름 검색 · 전체/한국(KR)/해외 · 초성(ㄱ~ㅎ/A~Z) · 정렬(곡수순/이름순) · 📖 음악사전 배지
+// =====================================================================
+const ARTISTS_PAGE_SIZE = 24;
+function artistCardHtml(a) {
+  const img = a.image_url ? `<img src="${esc(a.image_url)}" alt="${esc(a.name_ko)}" loading="lazy" />` : '';
+  const dictBadge = Number(a.has_encyclopedia) ? '<span class="dict-badge" title="OMP 음악사전 등재 아티스트">📖 음악사전</span>' : '';
+  return `<a class="song-card artist-card" href="/artist/${esc(a.artist_slug)}" data-link="/artist/${esc(a.artist_slug)}">
+    <div class="artist-card-thumb">${img}${dictBadge}</div>
+    <div class="song-card-body">
+      <div class="song-card-title">${esc(a.name_ko)}</div>
+      <div class="song-card-artist">${esc(a.name_en || '')}${a.country ? ` · ${esc(a.country)}` : ''}</div>
+      <div class="song-card-meta"><span>🎵 ${Number(a.song_count || 0)}곡</span><span>${a.country === 'KR' ? '한국' : '해외'}</span></div>
+    </div>
+  </a>`;
 }
 
+async function renderArtists(params) {
+  const data = await api('/api/artists');
+  const all = Array.isArray(data.artists) ? data.artists : [];
+  const normRegion = (v) => (v === 'kr' || v === 'KR' ? 'kr' : (v === 'global' ? 'global' : 'all'));
+  const st = {
+    q: params.get('q') || '',
+    region: normRegion(params.get('region') || (params.get('country') === 'KR' ? 'kr' : '')),
+    initial_ko: params.get('initial_ko') || '',
+    initial_en: (params.get('initial_en') || '').toUpperCase(),
+    sort: params.get('sort') === 'name' ? 'name' : 'songs',
+    page: Math.max(1, Number(params.get('page') || 1) || 1),
+  };
+  if (st.initial_ko && st.initial_en) st.initial_en = '';
+  const koreanCount = all.filter((a) => a.country === 'KR').length;
+  const dictCount = all.filter((a) => Number(a.has_encyclopedia)).length;
+
+  root().innerHTML = `<div class="panel artists-panel">
+    <div class="panel-head"><h2>글로벌 아티스트 디렉토리</h2><span class="artists-total">전체 <strong>${all.length}</strong>명 · 한국 ${koreanCount}명 · 📖 음악사전 ${dictCount}명</span></div>
+    <p class="artists-lead">이름으로 실시간 검색하고, 국가·초성으로 거르고, 곡수순·이름순으로 정렬하세요. <span class="dict-legend">📖 음악사전</span> 배지가 있는 아티스트는 OMP 음악사전 프로필·앨범·수록곡이 열립니다.</p>
+    <div class="artists-controls">
+      <div class="artists-search-row">
+        <div class="artists-search-box">
+          <span class="artists-search-icon" aria-hidden="true">🔍</span>
+          <input type="search" id="artistSearchInput" placeholder="아티스트 이름 검색 — 한글 · 영문 (예: 방탄, BTS, 비비)" aria-label="아티스트 이름 검색" value="${esc(st.q)}" autocomplete="off" />
+        </div>
+        <label class="artists-sort"><span>정렬</span><select id="artistSortSelect" aria-label="정렬"><option value="songs" ${st.sort === 'songs' ? 'selected' : ''}>곡수순</option><option value="name" ${st.sort === 'name' ? 'selected' : ''}>이름순</option></select></label>
+      </div>
+      <div class="artists-filter-row" role="group" aria-label="국가 필터">
+        <button type="button" class="idx-btn artists-region-btn" data-region="all">전체</button>
+        <button type="button" class="idx-btn artists-region-btn" data-region="kr">한국(KR)</button>
+        <button type="button" class="idx-btn artists-region-btn" data-region="global">해외</button>
+      </div>
+      <div class="artists-initial-rows">
+        <div class="artists-initial-row" role="group" aria-label="한글 초성 필터"><span class="artists-initial-label">한글 초성</span><button type="button" class="idx-btn artists-initial-btn" data-initial-ko="">전체</button>${KO_INITIALS.map((c) => `<button type="button" class="idx-btn artists-initial-btn" data-initial-ko="${c}">${c}</button>`).join('')}</div>
+        <div class="artists-initial-row" role="group" aria-label="영문 초성 필터"><span class="artists-initial-label">A–Z</span><button type="button" class="idx-btn artists-initial-btn" data-initial-en="">전체</button>${EN_INITIALS.map((c) => `<button type="button" class="idx-btn artists-initial-btn" data-initial-en="${c}">${c}</button>`).join('')}</div>
+      </div>
+    </div>
+    <div class="artists-result-line"><span id="artistsResultInfo"></span><button type="button" class="artists-reset-btn hidden" id="artistsResetBtn">필터 초기화</button></div>
+    <div class="card-grid artists-grid" id="artistsGrid"></div>
+    <nav class="pagination artists-pagination" id="artistsPagination" aria-label="아티스트 페이지"></nav>
+  </div>`;
+
+  const panel = root().querySelector('.artists-panel');
+  const input = root().querySelector('#artistSearchInput');
+  const sortSel = root().querySelector('#artistSortSelect');
+  const normName = (x) => String(x || '').toLowerCase().replace(/\s+/g, '');
+  const sortName = (a) => String(a.name_ko || a.name_en || '').trim();
+
+  function compute() {
+    const q = normName(st.q.trim());
+    const base = q ? all.filter((a) => [a.name_ko, a.name_en, a.name_local].some((n) => normName(n).includes(q))) : all;
+    const isKr = (a) => a.country === 'KR';
+    const countRegion = (r) => (r === 'all' ? base.length : base.filter((a) => (r === 'kr') === isKr(a)).length);
+    const inRegion = st.region === 'all' ? base : base.filter((a) => (st.region === 'kr') === isKr(a));
+    const countKo = (c) => inRegion.filter((a) => a.initial_ko === c).length;
+    const countEn = (c) => inRegion.filter((a) => String(a.initial_en || '').toUpperCase() === c).length;
+    const filtered = inRegion.filter((a) => (!st.initial_ko || a.initial_ko === st.initial_ko) && (!st.initial_en || String(a.initial_en || '').toUpperCase() === st.initial_en));
+    filtered.sort((a, b) => {
+      if (st.sort === 'name') return sortName(a).localeCompare(sortName(b), 'ko') || String(a.name_en || '').localeCompare(String(b.name_en || ''), 'en') || Number(a.wr_id || 0) - Number(b.wr_id || 0);
+      return (Number(b.song_count || 0) - Number(a.song_count || 0)) || (Number(b.popularity || 0) - Number(a.popularity || 0)) || sortName(a).localeCompare(sortName(b), 'ko');
+    });
+    return { filtered, countRegion, countKo, countEn };
+  }
+  function pageNumbers(cur, totalPages) {
+    if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
+    const set = new Set([1, totalPages, cur - 1, cur, cur + 1, cur - 2, cur + 2]);
+    const pages = [...set].filter((p) => p >= 1 && p <= totalPages).sort((a, b) => a - b);
+    const out = [];
+    let prev = 0;
+    for (const p of pages) {
+      if (p - prev > 1) out.push('…');
+      out.push(p);
+      prev = p;
+    }
+    return out;
+  }
+  function syncUrl() {
+    const p = new URLSearchParams();
+    if (st.q.trim()) p.set('q', st.q.trim());
+    if (st.region !== 'all') p.set('region', st.region);
+    if (st.initial_ko) p.set('initial_ko', st.initial_ko);
+    if (st.initial_en) p.set('initial_en', st.initial_en);
+    if (st.sort !== 'songs') p.set('sort', st.sort);
+    if (st.page > 1) p.set('page', String(st.page));
+    const qs = p.toString();
+    try { history.replaceState(null, '', '/artists' + (qs ? `?${qs}` : '')); } catch {}
+  }
+  function apply() {
+    const { filtered, countRegion, countKo, countEn } = compute();
+    const totalPages = Math.max(1, Math.ceil(filtered.length / ARTISTS_PAGE_SIZE));
+    if (st.page > totalPages) st.page = totalPages;
+    if (st.page < 1) st.page = 1;
+    const start = (st.page - 1) * ARTISTS_PAGE_SIZE;
+    const pageItems = filtered.slice(start, start + ARTISTS_PAGE_SIZE);
+    const regionLabel = { all: '전체', kr: '한국(KR)', global: '해외' };
+    panel.querySelectorAll('.artists-region-btn').forEach((b) => {
+      const r = b.dataset.region;
+      b.textContent = `${regionLabel[r]} (${countRegion(r)})`;
+      b.classList.toggle('active', r === st.region);
+    });
+    panel.querySelectorAll('.artists-initial-btn').forEach((b) => {
+      if (b.dataset.initialKo !== undefined) {
+        const c = b.dataset.initialKo;
+        if (!c) { b.classList.toggle('active', !st.initial_ko && !st.initial_en); return; }
+        const n = countKo(c);
+        b.disabled = n === 0;
+        b.classList.toggle('is-empty', n === 0);
+        b.classList.toggle('active', st.initial_ko === c);
+        b.title = `한글 초성 ${c} · ${n}명`;
+      } else {
+        const c = b.dataset.initialEn;
+        if (!c) { b.classList.toggle('active', !st.initial_ko && !st.initial_en); return; }
+        const n = countEn(c);
+        b.disabled = n === 0;
+        b.classList.toggle('is-empty', n === 0);
+        b.classList.toggle('active', st.initial_en === c);
+        b.title = `영문 초성 ${c} · ${n}명`;
+      }
+    });
+    root().querySelector('#artistsGrid').innerHTML = pageItems.map(artistCardHtml).join('') || '<p class="artists-empty">조건에 맞는 아티스트가 없습니다. 검색어나 필터를 바꿔 보세요.</p>';
+    root().querySelector('#artistsResultInfo').textContent = filtered.length
+      ? `총 ${filtered.length}명 · ${st.page} / ${totalPages} 페이지${st.q.trim() ? ` · 검색어 “${st.q.trim()}”` : ''}`
+      : '검색 결과 0명';
+    const nav = root().querySelector('#artistsPagination');
+    if (totalPages <= 1) {
+      nav.innerHTML = '';
+    } else {
+      const nums = pageNumbers(st.page, totalPages).map((x) => (x === '…' ? '<span class="page-ellipsis" aria-hidden="true">…</span>' : `<button type="button" class="page-btn ${x === st.page ? 'active' : ''}" data-page="${x}" aria-label="${x} 페이지"${x === st.page ? ' aria-current="page"' : ''}>${x}</button>`)).join('');
+      nav.innerHTML = `<button type="button" class="page-btn page-nav" data-page="${st.page - 1}" ${st.page <= 1 ? 'disabled' : ''} aria-label="이전 페이지">‹ 이전</button>${nums}<button type="button" class="page-btn page-nav" data-page="${st.page + 1}" ${st.page >= totalPages ? 'disabled' : ''} aria-label="다음 페이지">다음 ›</button>`;
+    }
+    const hasFilter = Boolean(st.q.trim() || st.region !== 'all' || st.initial_ko || st.initial_en);
+    root().querySelector('#artistsResetBtn').classList.toggle('hidden', !hasFilter);
+    syncUrl();
+  }
+  input.addEventListener('input', () => { st.q = input.value; st.page = 1; apply(); });
+  sortSel.addEventListener('change', () => { st.sort = sortSel.value === 'name' ? 'name' : 'songs'; st.page = 1; apply(); });
+  panel.addEventListener('click', (e) => {
+    const rb = e.target.closest('.artists-region-btn');
+    if (rb) { st.region = rb.dataset.region; st.page = 1; apply(); return; }
+    const ib = e.target.closest('.artists-initial-btn');
+    if (ib) {
+      const ko = ib.dataset.initialKo;
+      if (ko !== undefined) {
+        if (!ko) { st.initial_ko = ''; st.initial_en = ''; } else { st.initial_ko = st.initial_ko === ko ? '' : ko; st.initial_en = ''; }
+      } else {
+        const en = ib.dataset.initialEn || '';
+        if (!en) { st.initial_ko = ''; st.initial_en = ''; } else { st.initial_en = st.initial_en === en ? '' : en; st.initial_ko = ''; }
+      }
+      st.page = 1; apply(); return;
+    }
+    const pb = e.target.closest('.page-btn');
+    if (pb && !pb.disabled) {
+      st.page = Number(pb.dataset.page || 1);
+      apply();
+      try { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch {}
+      return;
+    }
+    if (e.target.closest('#artistsResetBtn')) {
+      st.q = ''; st.region = 'all'; st.initial_ko = ''; st.initial_en = ''; st.sort = 'songs'; st.page = 1;
+      input.value = ''; sortSel.value = 'songs';
+      apply();
+    }
+  });
+  apply();
+}
+
+// =====================================================================
+// v5.8: /korea 한국관 — D1 데이터 기반 자동 큐레이션 (연대별 · 장르 탭 · 대표 한국 아티스트 · 대표 곡)
+// =====================================================================
+const KOREA_GENRE_LABEL = { kpop: 'K-Pop', gayo: '가요', ballad: '발라드', trot: '트로트', indie: '인디·록', ost: 'OST·연주', hiphop: '힙합' };
+const KOREA_PAGE_STEP = 24;
+function koreaSongCardHtml(p) {
+  const gl = (p.k_genres || []).slice(0, 2).map((k) => KOREA_GENRE_LABEL[k] || k).join(' · ');
+  const eraLabel = p.release_year ? String(p.release_year) : (p.k_era || '');
+  return `<a class="song-card korea-song-card" href="/song/${p.wr_id}" data-link="/song/${p.wr_id}">
+    ${validYtId(p.wr_youtube_id) ? `<img src="${ytThumb(p.wr_youtube_id)}" alt="${esc(p.wr_subject)}" loading="lazy" />` : ''}
+    <div class="song-card-body">
+      <div class="song-card-title">${esc(p.wr_subject)}</div>
+      <div class="song-card-artist">${esc(p.wr_artist || '-')}</div>
+      <div class="song-card-meta"><span>${esc(gl || p.ca_name || '')}</span><span>${esc(eraLabel)}</span></div>
+    </div>
+  </a>`;
+}
+
+async function renderKorea(params) {
+  const eraParam = params.get('era') || 'all';
+  const genreParam = params.get('genre') || 'all';
+  const data = await api(`/api/korea?era=${encodeURIComponent(eraParam)}&genre=${encodeURIComponent(genreParam)}`);
+  const eras = data.eras || [];
+  const genres = data.genres || [];
+  const activeEra = data.era || 'all';
+  const activeGenre = data.genre || 'all';
+  const st = data.stats || {};
+  const items = Array.isArray(data.items) ? data.items : [];
+  const hrefFor = (era, genre) => {
+    const p = new URLSearchParams();
+    if (era && era !== 'all') p.set('era', era);
+    if (genre && genre !== 'all') p.set('genre', genre);
+    const qs = p.toString();
+    return `/korea${qs ? `?${qs}` : ''}`;
+  };
+  const eraTabs = eras.map((e) => `<a class="tab-btn ${e.key === activeEra ? 'active' : ''}" href="${hrefFor(e.key, activeGenre)}" data-link="${hrefFor(e.key, activeGenre)}" data-korea-era="${esc(e.key)}">${esc(e.label)} <span class="tab-cnt">${e.cnt}</span></a>`).join('');
+  const genreTabs = genres.map((g) => `<a class="tab-btn ${g.key === activeGenre ? 'active' : ''}" href="${hrefFor(activeEra, g.key)}" data-link="${hrefFor(activeEra, g.key)}" data-korea-genre="${esc(g.key)}">${esc(g.label)} <span class="tab-cnt">${g.cnt}</span></a>`).join('');
+  const artistCards = (data.artists || []).map((a) => `
+    <a class="korea-artist-card" href="/artist/${esc(a.artist_slug)}" data-link="/artist/${esc(a.artist_slug)}">
+      <span class="korea-artist-avatar">${a.image_url ? `<img src="${esc(a.image_url)}" alt="${esc(a.name_ko)}" loading="lazy" />` : ''}${Number(a.has_encyclopedia) ? '<span class="dict-badge dict-badge-sm" title="OMP 음악사전 등재">📖</span>' : ''}</span>
+      <span class="korea-artist-name">${esc(a.name_ko)}</span>
+      <span class="korea-artist-sub">${esc(a.name_en || '')}</span>
+      <span class="korea-artist-meta">${Number(a.song_count || 0)}곡${Number(a.has_encyclopedia) ? ' · 📖 음악사전' : ''}</span>
+    </a>`).join('');
+
+  root().innerHTML = `
+    <section class="korea-hero" aria-labelledby="koreaHeroTitle">
+      <div class="korea-hero-kicker">KOREA PAVILION · 한국 음악 한자리</div>
+      <h1 id="koreaHeroTitle">한국관</h1>
+      <p class="korea-hero-lead">K-Pop부터 1970-80년대 가요, 90년대 발라드, 트로트, 인디·록, OST·연주까지 — OMP에 등록된 한국 곡과 한국 아티스트를 연대별·장르별로 자동 큐레이션한 한국 음악 전용 관입니다.</p>
+      <div class="korea-stats">
+        <span class="korea-stat"><strong>${Number(st.songs || 0)}</strong>한국 곡</span>
+        <span class="korea-stat"><strong>${Number(st.artists || 0)}</strong>한국 아티스트</span>
+        <span class="korea-stat"><strong>${Number(st.encyclopedia_artists || 0)}</strong>음악사전</span>
+        <a class="korea-stat-link" href="/artists?region=kr" data-link="/artists?region=kr">한국 아티스트 전체 →</a>
+      </div>
+    </section>
+    <section class="panel korea-artists-panel">
+      <div class="panel-head"><h2>대표 한국 아티스트</h2><a class="more-link" href="/artists?region=kr" data-link="/artists?region=kr">한국 아티스트 전체 →</a></div>
+      <div class="korea-artists-grid">${artistCards || '<p class="muted">등록된 한국 아티스트가 없습니다.</p>'}</div>
+    </section>
+    <section class="panel korea-songs-panel">
+      <div class="panel-head"><h2>한국 곡 둘러보기</h2><span class="korea-result-count" id="koreaResultCount">${items.length}곡</span></div>
+      <div class="korea-filter-block"><div class="korea-filter-label">연대별</div><div class="sub-tabs korea-tabs">${eraTabs}</div></div>
+      <div class="korea-filter-block"><div class="korea-filter-label">장르</div><div class="sub-tabs korea-tabs">${genreTabs}</div></div>
+      <p class="chart-note korea-note">※ 장르는 곡의 장르(ca_name)·태그로 자동 분류해 한 곡이 여러 장르 탭에 걸칠 수 있습니다.${Number(st.unknown_era || 0) ? ` 연대가 표기되지 않은 ${Number(st.unknown_era)}곡은 ‘전체’에서만 보입니다.` : ''}</p>
+      <div class="card-grid korea-song-grid" id="koreaSongGrid">${items.slice(0, KOREA_PAGE_STEP).map(koreaSongCardHtml).join('') || '<p>조건에 맞는 한국 곡이 없습니다.</p>'}</div>
+      <div class="korea-more-wrap"><button type="button" class="btn btn-accent korea-more-btn ${items.length > KOREA_PAGE_STEP ? '' : 'hidden'}" id="koreaMoreBtn">더 보기 (+${KOREA_PAGE_STEP}곡)</button></div>
+    </section>`;
+  let shown = KOREA_PAGE_STEP;
+  const moreBtn = root().querySelector('#koreaMoreBtn');
+  if (moreBtn) {
+    moreBtn.addEventListener('click', () => {
+      shown += KOREA_PAGE_STEP;
+      const grid = root().querySelector('#koreaSongGrid');
+      if (grid) grid.innerHTML = items.slice(0, shown).map(koreaSongCardHtml).join('');
+      const left = items.length - shown;
+      moreBtn.textContent = left > 0 ? `더 보기 (+${KOREA_PAGE_STEP}곡)` : '모두 표시';
+      if (left <= 0) moreBtn.classList.add('hidden');
+      const cnt = root().querySelector('#koreaResultCount');
+      if (cnt) cnt.textContent = `${Math.min(shown, items.length)} / ${items.length}곡`;
+    });
+  }
+}
 const ALBUM_TYPE_LABELS = { album: '정규 앨범', ep: '미니 앨범', single: '싱글', compilation: '컴필레이션', live: '라이브', repackage: '리패키지', ost: 'OST' };
 function albumTypeLabel(type) {
   const k = String(type || '').trim();
@@ -2662,6 +2923,7 @@ function renderSitemap() {
       ['/eras', '시대관', '시대별 흐름과 연도별 스토리 아카이브'],
       ['/collections', '컬렉션', '분위기·상황·목적별 추천 선곡'],
       ['/artists', '아티스트관', 'ㄱ~ㅎ · A~Z 색인과 아티스트별 대표곡'],
+      ['/korea', '한국관', 'K-Pop · 가요 · 발라드 · 트로트 · 인디 · OST — 연대별·장르별 한국 음악 큐레이션'],
       ['/discover', '발견', '추천 · 인기 급상승 · 태그 · 논스톱 모음'],
       ['/search', '통합 검색', '곡 · 아티스트 · 태그 검색'],
       ['/shop', '음악 장비 추천샵', '헤드폰 · 블루투스 스피커 · 턴테이블/CD · USB 마이크 (쿠팡 파트너스)'],
@@ -2886,9 +3148,10 @@ const DEFAULT_NAV_MENU_CLIENT = [
   { id: 'eras', label: '시대관', href: '/eras', visible: true, order: 3 },
   { id: 'collections', label: '컬렉션', href: '/collections', visible: true, order: 4 },
   { id: 'charts', label: '차트관', href: '/charts', visible: true, order: 5 },
-  { id: 'magazine', label: '매거진', href: '/board/news', visible: true, order: 6 },
-  { id: 'discover', label: '발견', href: '/discover', visible: true, order: 7 },
-  { id: 'shop', label: '장비샵', href: '/shop', visible: false, order: 8 },
+  { id: 'korea', label: '한국관', href: '/korea', visible: true, order: 6 },
+  { id: 'magazine', label: '매거진', href: '/board/news', visible: true, order: 7 },
+  { id: 'discover', label: '발견', href: '/discover', visible: true, order: 8 },
+  { id: 'shop', label: '장비샵', href: '/shop', visible: false, order: 9 },
 ];
 function navMenuItems() {
   let raw = state.settings && state.settings.nav_menu;
@@ -2912,7 +3175,7 @@ function applyNavMenu() {
   nav.innerHTML = items.map((it) => `<a href="${esc(it.href)}" data-link="${esc(it.href)}" data-nav-id="${esc(it.id)}">${esc(it.label)}</a>`).join('');
   try {
     const path = location.pathname;
-    const navMap = { '/': '/', '/charts': '/charts', '/artists': '/artists', '/genres': '/genres', '/eras': '/eras', '/collections': '/collections', '/discover': '/discover', '/shop': '/shop' };
+    const navMap = { '/': '/', '/charts': '/charts', '/artists': '/artists', '/genres': '/genres', '/eras': '/eras', '/collections': '/collections', '/discover': '/discover', '/shop': '/shop', '/korea': '/korea' };
     const activeHref = path.startsWith('/artist/') ? '/artists' : (path.startsWith('/board/') ? '/board/news' : (navMap[path] || ''));
     nav.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === activeHref));
   } catch {}
@@ -3217,7 +3480,7 @@ async function renderAdminBoards(main, params) {
       <div class="two-col"><input id="nbRead" type="number" min="1" max="10" value="1" placeholder="읽기 최소 레벨"/><input id="nbWrite" type="number" min="1" max="10" value="10" placeholder="글쓰기 최소 레벨"/></div>
       <button class="btn btn-primary">게시판 추가</button></form>
     <h3>상단 내비게이션 메뉴 (노출/숨김 · 이름 · 순서)</h3>
-    <p class="adm-note">메뉴 이름·링크·순서·노출을 바꾸면 사이트 상단 메뉴에 즉시 반영됩니다. 모바일 한 줄에는 7개까지가 가장 깔끔합니다(장비샵은 기본 숨김 — 노출로 바꾸면 메뉴에 추가).</p>
+    <p class="adm-note">메뉴 이름·링크·순서·노출을 바꾸면 사이트 상단 메뉴에 즉시 반영됩니다. 모바일 한 줄에는 8개까지가 가장 깔끔합니다(장비샵은 기본 숨김 — 노출로 바꾸면 메뉴에 추가).</p>
     <form id="navMenuForm" class="stack-form" style="max-width:760px; margin-bottom:18px;">
       <div class="table-scroll"><table class="data-table adm-nav-table"><thead><tr><th>ID</th><th>이름</th><th>링크</th><th>노출</th><th>순서</th></tr></thead><tbody>${navItems.map((n, i) => `<tr>
         <td><code>${esc(n.id || `m${i}`)}</code></td>
@@ -3562,6 +3825,7 @@ async function renderRoute() {
     if (path === '/' || path === '/index.html') await renderHome();
     else if (path === '/charts') await renderCharts(params);
     else if (path === '/artists') await renderArtists(params);
+    else if (path === '/korea') await renderKorea(params);
     else if (path.startsWith('/artist/')) await renderArtistDetail(path.replace('/artist/', ''));
     else if (path === '/genres') await renderGenres();
     else if (path === '/eras') await renderEras();
@@ -3593,7 +3857,7 @@ async function renderRoute() {
     else await renderHome();
   } catch (err) { root().innerHTML = `<div class="panel"><h2>페이지를 불러올 수 없습니다</h2><p>${esc(err.message)}</p></div>`; }
   try {
-    const navMap = { '/': '/', '/charts': '/charts', '/artists': '/artists', '/genres': '/genres', '/eras': '/eras', '/collections': '/collections', '/discover': '/discover', '/shop': '/shop' };
+    const navMap = { '/': '/', '/charts': '/charts', '/artists': '/artists', '/genres': '/genres', '/eras': '/eras', '/collections': '/collections', '/discover': '/discover', '/shop': '/shop', '/korea': '/korea' };
     const activeHref = path.startsWith('/artist/') ? '/artists' : (path.startsWith('/board/') ? '/board/news' : (navMap[path] || ''));
     document.querySelectorAll('.main-nav a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === activeHref));
   } catch {}
