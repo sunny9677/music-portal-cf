@@ -1006,13 +1006,13 @@ async function handleSitemapXml(url, env) {
   const staticPaths = ['/', '/charts', '/artists', '/korea', '/genres', '/eras', '/collections', '/discover', '/search', '/shop', '/market', '/audio-market', '/promote', '/sitemap', '/board/news', '/board/new-releases', '/board/history', '/board/guide', '/board/community', '/about', '/privacy', '/terms', '/contact'];
 
   const [{ results: posts }, { results: artists }] = await Promise.all([
-    env.DB.prepare("SELECT wr_id, bo_table, created_at FROM posts WHERE status = 'active' AND wr_status = 'published' ORDER BY wr_id DESC LIMIT 500").all(),
+    env.DB.prepare("SELECT wr_id, bo_table, created_at FROM posts WHERE status = 'active' AND wr_status = 'published' ORDER BY wr_id DESC LIMIT 45000").all(),
     env.DB.prepare('SELECT artist_slug FROM artists ORDER BY popularity DESC LIMIT 1000').all(),
   ]);
 
   const urls = staticPaths.map((p) => `<url><loc>${escapeXml(origin + p)}</loc></url>`);
   for (const p of posts || []) {
-    const loc = p.bo_table === 'music' ? `${origin}/song/${p.wr_id}` : `${origin}/board/${p.bo_table}?id=${p.wr_id}`;
+    const loc = `${origin}/song/${p.wr_id}`;
     urls.push(`<url><loc>${escapeXml(loc)}</loc><lastmod>${escapeXml(String(p.created_at).slice(0, 10))}</lastmod></url>`);
   }
   for (const a of artists || []) {
